@@ -1,6 +1,6 @@
 module AnnulusTests
 
-using Test, ModesOnManifolds, LinearAlgebra, Random
+using Test, ModesOnManifoldsCore, LinearAlgebra, Random
 using JLArrays: JLArrays, JLArray
 JLArrays.allowscalar(false)
 
@@ -196,7 +196,7 @@ end
 
     # The caller's quadrature: Gauss points on each element, linear shape functions.
     function rule(points)
-        x, w = ModesOnManifolds.gausslegendre(points)
+        x, w = ModesOnManifoldsCore.gausslegendre(points)
         t, W = Float64[], zeros(points * n, n)
         for e in 1:n, q in 1:points
             push!(t, θ[e] + h * (x[q] + 1) / 2)
@@ -293,7 +293,7 @@ end
     @test π * ports.reluctivity * m^2 * u_r * u_s * sin(δ - m * α) / sinh(m * log(r2 / r1)) ≈ 4402.0425 rtol = 1.0e-7
 
     # The caller's quadrature on one sector: the repeated end node enters with a minus sign.
-    x, w = ModesOnManifolds.gausslegendre(12)
+    x, w = ModesOnManifoldsCore.gausslegendre(12)
     h, t, W = 2π / S / n_r, Float64[], zeros(12n_r, n_r)
     for e in 1:n_r, q in 1:12
         push!(t, θr[e] + h * (x[q] + 1) / 2)

@@ -3,7 +3,7 @@
 # default scheme at the same walls are in test_hypersphere.jl.
 # `test/test_krogstad.jl --cuda` runs the JLArray cases on CuArray (bench environment).
 
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -11,10 +11,10 @@ include("testutils.jl")
 
 module KrogstadTests
 
-using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf, Random
+using Test, ModesOnManifoldsCore, JLArrays, LinearAlgebra, Printf, Random
 using ..TestUtils: DeviceArray, maxdiff, orders
 
-const M = ModesOnManifolds
+const M = ModesOnManifoldsCore
 
 final(prob, U0, T; alg = SpectralETDRK4K(), kw...) = solve(prob, U0, (0.0, T); alg, kw...).u[end]
 

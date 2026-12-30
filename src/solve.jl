@@ -142,7 +142,7 @@ function solve_steady(prob)
     u = if prob.surface === nothing
         Tuple(solve_mode(prob.plan, prob.domain, op, gi) for (op, gi) in zip(operators, g))
     else
-        Tuple(surface_poisson(prob.surface, gi ./ only(values(op))).u for (op, gi) in zip(operators, g))
+        Tuple(surface_poisson(prob.surface, .-gi ./ only(values(op))).u for (op, gi) in zip(operators, g))
     end
     retcode = all(f -> all(isfinite, f), u) ? SciMLBase.ReturnCode.Success : SciMLBase.ReturnCode.Failure
     return SciMLBase.wrap_sol((; u, retcode), attach(prob))

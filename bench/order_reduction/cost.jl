@@ -1,8 +1,8 @@
 # Time per step, set-up time and memory of the steppers with Cox–Matthews and Krogstad stages.
-# Run on an idle machine: julia --project=test -t 4 bench/order_reduction/cost.jl
+# Run on an idle machine: julia --project=lib/ModesOnManifoldsCore/test -t 4 bench/order_reduction/cost.jl
 
-using ModesOnManifolds, Printf
-using ModesOnManifolds: gridsize
+using ModesOnManifoldsCore, Printf
+using ModesOnManifoldsCore: gridsize
 
 const SCHEMES = ("Cox–Matthews" => SpectralETDRK4(), "Krogstad" => SpectralETDRK4K())
 

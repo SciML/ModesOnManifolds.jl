@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra, Random
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra, Random
 using OrdinaryDiffEq: OrdinaryDiffEq
 using OrdinaryDiffEqBDF: OrdinaryDiffEqBDF
 using OrdinaryDiffEqExponentialRK: OrdinaryDiffEqExponentialRK
@@ -34,23 +34,23 @@ end
             φ2 = (φ1 - 1) / w
             ComplexF64.((exp(w), φ1, φ2, (φ2 - big"0.5") / w))
         end
-        for (value, reference) in zip(ModesOnManifolds.phi_functions(ComplexF64(z)), exact)
+        for (value, reference) in zip(ModesOnManifoldsCore.phi_functions(ComplexF64(z)), exact)
             @test abs(value - reference) <= 1e-13 * abs(reference)
         end
-        block = ModesOnManifolds.block_phi_functions(fill(ComplexF64(z), 1, 1))
+        block = ModesOnManifoldsCore.block_phi_functions(fill(ComplexF64(z), 1, 1))
         @test all(abs(block[k][1] - exact[k]) <= 1e-11 * max(1, abs(exact[k])) for k in 1:4)
     end
-    nilpotent = ModesOnManifolds.block_phi_functions(ComplexF64[0 1; 0 0])
+    nilpotent = ModesOnManifoldsCore.block_phi_functions(ComplexF64[0 1; 0 0])
     @test nilpotent[1] ≈ [1 1; 0 1]
     @test nilpotent[2] ≈ [1 1/2; 0 1]
     @test nilpotent[4] ≈ [1/6 1/24; 0 1/6]
     # Large non-normal mode of the wave system.
     ω, h = 400.0, 0.3
-    E = ModesOnManifolds.block_phi_functions(ComplexF64[0 h; -ω^2*h 0])[1]
+    E = ModesOnManifoldsCore.block_phi_functions(ComplexF64[0 h; -ω^2*h 0])[1]
     @test maxdiff(E, [cos(ω * h) sin(ω * h)/ω; -ω*sin(ω * h) cos(ω * h)]) < 1e-9
     V = [1 1; im*ω -im*ω]
-    block = ModesOnManifolds.block_phi_functions(ComplexF64[0 h; -ω^2*h 0])
-    plus, minus = ModesOnManifolds.phi_functions(im * ω * h), ModesOnManifolds.phi_functions(-im * ω * h)
+    block = ModesOnManifoldsCore.block_phi_functions(ComplexF64[0 h; -ω^2*h 0])
+    plus, minus = ModesOnManifoldsCore.phi_functions(im * ω * h), ModesOnManifoldsCore.phi_functions(-im * ω * h)
     for k in 1:4
         reference = V * Diagonal([plus[k], minus[k]]) / V
         @test norm(block[k] - reference) <= 1e-10 * norm(reference)

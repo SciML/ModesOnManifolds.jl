@@ -24,7 +24,7 @@ for (label, p, curved, levels) in SERIES
         add!(problem, r, exact) = push!(rows, (; problem, element = label, nsub, ndofs = r.ndofs, h,
             error = l2_error(fem, r.u, exact), assembly = fem.assembly_time, r.factor_time, r.step_time, r.time))
 
-        add!("poisson", solve_poisson(fem, harmonic), x -> harmonic(x) / λ)
+        add!("poisson", solve_poisson(fem, harmonic), x -> -harmonic(x) / λ)
         println("done ", label, " nsub=", nsub); flush(stdout)
         label == "P2-flat" && continue
         T = 0.1

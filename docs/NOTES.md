@@ -2,7 +2,7 @@
 
 ## Maths conventions
 
-- Fields are real. Coefficients are a complex half-spectrum. See `src/interface.jl`.
+- Fields are real. Coefficients are a complex half-spectrum. See `lib/ModesOnManifoldsCore/src/interface.jl`.
 - `laplacian_eigenvalues` are `<= 0`: `Δφ = λφ`.
 - Sphere: unit 2-sphere, colatitude θ in (0, π) at Gauss–Legendre nodes in
   cos θ, longitude φ equispaced. Orthonormal real-field harmonics `Y_l^m`,
@@ -67,8 +67,8 @@ What this means in practice:
 - **Krogstad's internal stages**: `alg = SpectralETDRK4K()`. Same four evaluations of `N` and the same final
   weights; order 4 for reactions and about 3 for gradient terms.
 
-Tests: "order reduction at Dirichlet walls" in `test/test_hypersphere.jl` asserts order 3 and 2.5 for the
-default scheme and 4 with the lift; its upper bounds will fail if the default changes. `test/test_krogstad.jl`
+Tests: "order reduction at Dirichlet walls" in `lib/ModesOnManifoldsCore/test/test_hypersphere.jl` asserts order 3 and 2.5 for the
+default scheme and 4 with the lift; its upper bounds will fail if the default changes. `lib/ModesOnManifoldsCore/test/test_krogstad.jl`
 holds the orders of `SpectralETDRK4K`. The scripts behind the figures are in `bench/order_reduction/`.
 
 ### Krogstad against Cox–Matthews away from walls
@@ -105,7 +105,7 @@ the final code, 2026-12-30) and `cost.jl`:
 
 ## Radial basis
 
-`src/radial.jl` holds the recurrence, the radial polynomials, the diagonalisation per degree and the Gauss–Radau
+`lib/ModesOnManifoldsCore/src/radial.jl` holds the recurrence, the radial polynomials, the diagonalisation per degree and the Gauss–Radau
 rule for any dimension `d >= 2`, used by the cylinder (`d = 2`), `ball.jl` (`d = 3`) and `hyperball.jl`, and the
 wall data and Poisson solver that the two ball plans share. The disc keeps its own diagonalisation
 (`_cylinder_modes`) and quadrature (`_cylinder_disc_rule`), which are different algorithms.

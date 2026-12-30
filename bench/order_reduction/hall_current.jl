@@ -1,9 +1,9 @@
 # Why a Hall current J = ẑ × D in the conducting ball loses order with both schemes. Variants
 # change one property at a time; autonomous ones are compared with a matrix exponential, those
-# with a ramp with a fine step. Run: julia --project=test -t 4 bench/order_reduction/hall_current.jl [L]
+# with a ramp with a fine step. Run: julia --project=lib/ModesOnManifoldsCore/test -t 4 bench/order_reduction/hall_current.jl [L]
 
-using ModesOnManifolds, LinearAlgebra, Printf
-const M = ModesOnManifolds
+using ModesOnManifoldsCore, LinearAlgebra, Printf
+const M = ModesOnManifoldsCore
 const SCHEMES = ("Cox–Matthews" => SpectralETDRK4(), "Krogstad" => SpectralETDRK4K())
 const T = 3.0
 const STEPS = (12, 24, 48, 96, 192, 384)

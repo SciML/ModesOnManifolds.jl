@@ -65,12 +65,12 @@ separate and do not cover everything.
   features) get a map, but eigenvalues were off by 3 to 21% in our tests; the pipeline warns when
   its own estimate exceeds 0.5%, and finite elements are the right tool there. See
   [`docs/CAD_PIPELINE.md`](docs/CAD_PIPELINE.md).
-- The ModelingToolkit frontend in `frontend/ModesOnManifoldsSymbolic`, a separate package. It
+- The ModelingToolkit frontend is this package itself: see [docs/SYMBOLIC.md](docs/SYMBOLIC.md). The array
+  interface described here lives in `lib/ModesOnManifoldsCore` and is re-exported. It
   covers tori, spheres and curved surfaces; domains with walls are reachable only through the
-  core API for now.
+  array interface for now.
 
 **Limits**
-
 - Meshes must describe a single closed surface without through-holes (sphere-like). Elongated shapes
   give very uneven maps and lose accuracy quickly. Sharp edges and corners converge only algebraically.
 - On meshes, accuracy is limited by the mesh geometry, not the solver. With `sphere_map` the error
@@ -116,8 +116,9 @@ Burgers, 4 times the viscosity), the default can blow up; use `oversample = 3//2
 
 ## Tests
 
-With this package developed into the `test` environment (`Pkg.develop(path = ".")`):
+The symbolic package and the array core have separate suites:
 
 ```sh
-julia --project=test -t 4 test/runtests.jl
+julia --project=. -t 4 -e 'using Pkg; Pkg.test()'
+julia --project=lib/ModesOnManifoldsCore -t 4 -e 'using Pkg; Pkg.test()'
 ```

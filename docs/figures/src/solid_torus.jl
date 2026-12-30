@@ -5,7 +5,7 @@
 #
 #     julia --project=bench -t 4 docs/figures/src/solid_torus.jl
 
-using ModesOnManifolds, CairoMakie, LinearAlgebra, Printf, Random
+using ModesOnManifoldsCore, CairoMakie, LinearAlgebra, Printf, Random
 using CairoMakie.Makie.GeometryBasics: TriangleFace
 BLAS.set_num_threads(4)
 # Allen–Cahn ∂t T = δ² ΔT + T - T³ in an insulated ring from smooth noise.

@@ -1,8 +1,8 @@
-# ModesOnManifolds on the sphere (spherical harmonics, ETDRK4).
+# ModesOnManifoldsCore on the sphere (spherical harmonics, ETDRK4).
 #   julia -t 4 --project=bench/wpd/ours bench/wpd/ours/sphere.jl
 include(joinpath(@__DIR__, "..", "common.jl"))
 include(joinpath(@__DIR__, "..", "sphere_problem.jl"))
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 
 function spectral(L, nsteps; oversample)
     return function ()
@@ -25,7 +25,7 @@ function spectral(L, nsteps; oversample)
     end
 end
 
-versions = (; ModesOnManifolds = "working tree", api = "core (SpectralProblem, ETDStepper)")
+versions = (; ModesOnManifoldsCore = "working tree", api = "core (SpectralProblem, ETDStepper)")
 # "ours" is the package default (oversample = 1)
 for (method, oversample) in (("ours", 1), ("ours-dealiased", 2))
     for L in (8, 16, 24, 32, 48, 64, 96, 128)

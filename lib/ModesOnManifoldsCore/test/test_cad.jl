@@ -1,11 +1,11 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
 
 module TestCad
 
-using Test, ModesOnManifolds, LinearAlgebra, Printf, JLArrays
+using Test, ModesOnManifoldsCore, LinearAlgebra, Printf, JLArrays
 include("shapes.jl")
 
 @testset "file formats and repair" begin

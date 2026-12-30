@@ -1,6 +1,6 @@
-# Reference finite differences, written out here because MethodOfLines' schemes do
-# not carry these under-resolved jumps and fronts: WENO5 (Jiang-Shu) fluxes,
-# conservative with Lax-Friedrichs splitting for Burgers, 4th-order centred
+# Reference finite differences, written out here because the MethodOfLines setups
+# tried do not get these under-resolved jumps and fronts right at these sizes:
+# WENO5 (Jiang-Shu) fluxes, conservative with Lax-Friedrichs splitting for Burgers, 4th-order centred
 # diffusion, and three-stage SSP Runge-Kutta. First-order upwind for comparison.
 #   julia -t 4 --project=bench/wpd/ferrite bench/wpd/fd/run.jl [front|varadv]...
 include(joinpath(@__DIR__, "..", "common.jl"))

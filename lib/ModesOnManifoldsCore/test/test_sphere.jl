@@ -4,7 +4,7 @@ include("testutils.jl")
 
 module SphereTests
 
-using Test, Random, ModesOnManifolds, FFTW, JLArrays
+using Test, Random, ModesOnManifoldsCore, FFTW, JLArrays
 using ..TestUtils: DeviceArray, USE_CUDA, host, maxabs
 
 JLArrays.allowscalar(false)

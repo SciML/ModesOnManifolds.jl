@@ -5,7 +5,7 @@
 # Writes bench/results/gpu_surface.json.
 
 using LinearAlgebra, Printf, JSON3, CUDA
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 include(joinpath(@__DIR__, "meshes.jl"))
 CUDA.allowscalar(false)
 BLAS.set_num_threads(1)

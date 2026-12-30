@@ -10,7 +10,7 @@
 # Writes bench/results/compare_surface_<shape>.json.
 
 using LinearAlgebra, SparseArrays, Printf, JSON3
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 include(joinpath(@__DIR__, "meshes.jl"))
 include(joinpath(@__DIR__, "ferrite", "problems.jl"))
 import .FerriteRef as FR

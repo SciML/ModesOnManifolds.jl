@@ -9,7 +9,7 @@ CUDA.allowscalar(false)
 println(CUDA.name(CUDA.device()), ", free ", round(CUDA.free_memory() / 2^30; digits = 1), " GiB")
 CUDA.free_memory() > 0.99 * CUDA.total_memory() || error("another process is using this GPU")
 
-const FILE = joinpath(@__DIR__, "..", "test", "test_vector.jl")
+const FILE = joinpath(@__DIR__, "..", "lib", "ModesOnManifoldsCore", "test", "test_vector.jl")
 const SELECTED = String[]
 
 on_gpu(x) = x

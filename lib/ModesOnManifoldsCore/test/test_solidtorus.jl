@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -6,8 +6,8 @@ include("testutils.jl")
 
 module SolidTorusTests
 
-using Test, ModesOnManifolds, LinearAlgebra, Printf
-using ModesOnManifolds: ModesOnManifolds as MM
+using Test, ModesOnManifoldsCore, LinearAlgebra, Printf
+using ModesOnManifoldsCore: ModesOnManifoldsCore as MM
 using JLArrays: JLArray
 using ..TestUtils: besselj, maxdiff, orders, show_errors, show_orders
 

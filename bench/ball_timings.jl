@@ -1,5 +1,5 @@
 # julia --project=bench -t 4 bench/ball_timings.jl
-using ModesOnManifolds, JSON3, Printf
+using ModesOnManifoldsCore, JSON3, Printf
 
 const OUTPUT = joinpath(@__DIR__, "results", "ball_timings.json")
 

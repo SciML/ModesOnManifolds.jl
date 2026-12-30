@@ -5,7 +5,7 @@
 # compilation. `time = factor_time + step_time`; assembly is `fem.assembly_time`.
 #
 # A module, because Ferrite and SciML export names (`gradient`, `divergence`, ...)
-# that collide with ModesOnManifolds. Use as
+# that collide with ModesOnManifoldsCore. Use as
 #     include("bench/ferrite/problems.jl"); using .FerriteRef
 # and set `BLAS.set_num_threads(1)` in the calling script.
 
@@ -22,11 +22,11 @@ _result(fem, factor_time, step_time; kw...) =
 
 _steps(T, dt) = (n = max(1, ceil(Int, T / dt - 1e-9)); (n, T / n))
 
-"Solve `-Δ_s u = f` with `∫u = 0` (sparse Cholesky, one unknown pinned)."
+"Solve `Δ_s u = f` with `∫u = 0` (sparse Cholesky, one unknown pinned)."
 function solve_poisson(fem::SurfaceFEM, f)
     fh = nodal(fem, f)
     function run()
-        b = fem.M * fh
+        b = -(fem.M * fh)      # K stands for -Δ_s
         m = fem.M * ones(length(b))
         # K is singular: the discrete load has to be orthogonal to constants
         b .-= m .* (sum(b) / sum(m))

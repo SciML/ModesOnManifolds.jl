@@ -2,7 +2,7 @@
 # assert that no triangle flips up to jitter 0.4.
 #   julia --project=bench -t 4 bench/meshmap.jl
 
-using ModesOnManifolds, LinearAlgebra, Printf
+using ModesOnManifoldsCore, LinearAlgebra, Printf
 
 include(joinpath(@__DIR__, "meshes.jl"))
 
@@ -20,7 +20,7 @@ function limits()
             flipped += output > 0
             if input == 0 && output > 0
                 unexplained += 1
-                angles = [a for t in mesh.triangles for a in ModesOnManifolds._angles(Tuple(V[i] for i in t))]
+                angles = [a for t in mesh.triangles for a in ModesOnManifoldsCore._angles(Tuple(V[i] for i in t))]
                 @printf("  seed %d flips %d triangles, mesh angles %.1f..%.1f deg\n", seed, output, rad2deg.(extrema(angles))...)
             end
         end

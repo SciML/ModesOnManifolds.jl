@@ -1,7 +1,7 @@
 # Boundary conditions on walled domains
 
 Design only; nothing here is built. It covers the ball, cylinder, annulus, solid torus and
-hyperball of ModesOnManifolds.
+hyperball of ModesOnManifoldsCore.
 
 ## Writing the conditions
 

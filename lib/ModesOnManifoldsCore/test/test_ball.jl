@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -7,7 +7,7 @@ include("testutils.jl")
 
 module BallTests
 
-using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf
+using Test, ModesOnManifoldsCore, JLArrays, LinearAlgebra, Printf
 using ..TestUtils: TestUtils, final, maxdiff, orders, show_errors
 
 ball(L, boundary = :dirichlet; ArrayType = Array, T = Float64, kw...) =
@@ -76,7 +76,7 @@ end
     # Weak Laplacian = divergence of gradient with the wall term of the condition.
     g = gradient(p, a)
     weak = divergence(p, g; noflux = true)
-    boundary isa Real && (weak .-= boundary .* ModesOnManifolds.analyze(p, wall_source(p, Array(u)[:, :, end] |> ArrayType)))
+    boundary isa Real && (weak .-= boundary .* ModesOnManifoldsCore.analyze(p, wall_source(p, Array(u)[:, :, end] |> ArrayType)))
     @test maxdiff(weak, laplacian(p, a)) < 1e-9 * maximum(abs, laplacian(p, a))
 end
 

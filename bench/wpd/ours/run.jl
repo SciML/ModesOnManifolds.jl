@@ -1,7 +1,7 @@
-# ModesOnManifolds through its core API (the symbolic frontend is being rewritten).
+# ModesOnManifoldsCore through its core API (the symbolic frontend is being rewritten).
 #   julia -t 4 --project=bench/wpd/ours bench/wpd/ours/run.jl [burgers|allencahn|advection]...
 include(joinpath(@__DIR__, "..", "common.jl"))
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 using Pkg: Pkg
 
 isburgers(prob) = prob === BURGERS || prob === BURGERS_FRONT
@@ -66,7 +66,7 @@ const SIZES = Dict("burgers" => [4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128],
 const PROBS = Dict("burgers" => BURGERS, "allencahn" => ALLEN_CAHN, "advection" => ADVECTION,
     "rd3" => REACTION_3D, "front" => BURGERS_FRONT, "varadv" => VARADV)
 
-versions = (; ModesOnManifolds = "working tree", FFTL = string(pkgversion(HL.FFTL)),
+versions = (; ModesOnManifoldsCore = "working tree", FFTL = string(pkgversion(HL.FFTL)),
     api = "core (SpectralProblem, ETDStepper)")
 for name in (isempty(ARGS) ? ["burgers", "allencahn", "advection"] : ARGS)
     prob = PROBS[name]

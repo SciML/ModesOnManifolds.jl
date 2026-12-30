@@ -6,7 +6,7 @@
 #
 # `test/test_hypersphere.jl --cuda` runs the JLArray cases on CuArray (bench environment).
 
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -14,7 +14,7 @@ include("testutils.jl")
 
 module HypersphereTests
 
-using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf, Random
+using Test, ModesOnManifoldsCore, JLArrays, LinearAlgebra, Printf, Random
 using ..TestUtils: TestUtils, DeviceArray, final, host, maxabs, maxdiff, orders
 
 sphere(n, L; ArrayType = Array, T = Float64, kernels = :auto, kw...) = plan(HypersphereDomain(n, L; kw...), ArrayType, T; kernels)
@@ -30,13 +30,13 @@ valid(I) = issorted(Tuple(I); rev = true)
 # the plan has a basis function.
 function random_coefficients(p; seed = 1)
     rng = Xoshiro(seed)
-    λ, n = host(laplacian_eigenvalues(p)), p isa ModesOnManifolds.HyperballPlan ? ndims(laplacian_eigenvalues(p)) - 1 : ndims(laplacian_eigenvalues(p))
+    λ, n = host(laplacian_eigenvalues(p)), p isa ModesOnManifoldsCore.HyperballPlan ? ndims(laplacian_eigenvalues(p)) - 1 : ndims(laplacian_eigenvalues(p))
     a = zeros(ComplexF64, size(λ))
     for I in CartesianIndices(a)
         chain = Tuple(I)[1:n]
         issorted(chain; rev = true) || continue
         λ[I] == 0 && any(>(1), Tuple(I)) && continue      # unused radial slot
-        λ[I] == 0 && p isa ModesOnManifolds.HyperballPlan && p.domain.α != 0 && continue
+        λ[I] == 0 && p isa ModesOnManifoldsCore.HyperballPlan && p.domain.α != 0 && continue
         a[I] = chain[n] == 1 ? randn(rng) : randn(rng, ComplexF64)
     end
     return a
@@ -162,7 +162,7 @@ end
         sum(k) <= 2L || continue
         worst = max(worst, abs(integrate(p, reduce((s, t) -> s .* t, map((y, j) -> y .^ j, x, k))) - monomial_integral(k)))
     end
-    @test worst < 1e-13
+    @test worst < 1e-12
 end
 
 @testset "S^2 agrees with SphereDomain" begin

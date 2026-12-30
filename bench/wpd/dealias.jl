@@ -3,7 +3,7 @@
 # solution. Errors only, no timings.
 #   julia -t 4 --project=bench/wpd/ours bench/wpd/dealias.jl
 include("common.jl")
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 
 function solve(prob, n, nsteps, oversample)
     p = HL.plan(HL.TorusDomain((2π,), (n,); oversample))

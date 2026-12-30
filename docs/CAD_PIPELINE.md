@@ -9,8 +9,8 @@ surface) or a `MappedBall` (PDEs in the solid). References marked [read] were re
 (; solid, report) = solid_from_mesh("part.stl"; boundary = :neumann)
 ```
 
-Code: `src/meshio.jl` (files, repair), `src/progressive.jl` and `src/parameterize.jl` (sphere points, fit),
-`src/cad.jl` (entry point, report), `src/solidmap.jl` (interior). Tests: `test/test_cad.jl`.
+Code: `lib/ModesOnManifoldsCore/src/meshio.jl` (files, repair), `lib/ModesOnManifoldsCore/src/progressive.jl` and `lib/ModesOnManifoldsCore/src/parameterize.jl` (sphere points, fit),
+`lib/ModesOnManifoldsCore/src/cad.jl` (entry point, report), `lib/ModesOnManifoldsCore/src/solidmap.jl` (interior). Tests: `lib/ModesOnManifoldsCore/test/test_cad.jl`.
 
 ## What it can do
 
@@ -43,10 +43,10 @@ precision), its facets are off by h²/8R.
 |---|---|---|
 | Import | Own reader: STL (ASCII, binary), OBJ. Weld exact duplicates, then by tolerance; drop zero-area facets; orient by flood fill and signed volume; genus from the Euler characteristic | Format folklore. MeshIO.jl (MIT) exists but brings GeometryBasics and FileIO for about 60 lines of parsing |
 | Elongation | **Whitening**: map the shape affinely so that its second volume moments are those of a ball, parameterise that, keep the sphere points for the original vertices. An ellipsoid of any aspect ratio becomes a degree-1 embedding | Same purpose as ellipsoidal target domains: Choi, arXiv:2311.01788, who starts from a bounding-box ellipsoid [read: §4.4]; Lyu, Choi & Lui, arXiv:2410.12331 [abstract]. I have not seen the volume-moment version published; it is simple enough that it probably is |
-| Sphere map | Of the whitened shape. Radial projection if it is star-shaped (closed form). Otherwise, or if that fits badly, a **progressive** map and the existing conformal one; each start is improved as below and the best fit is kept, or the least stretched of those within 20% of it. Progressive: collapse the mesh to a tetrahedron, put the vertices back one by one inside their ring, minimising stretch. It cannot fold, up to rounding | Progressive: Praun & Hoppe, ACM Trans. Graph. 22 (2003) [not read; own energy and Newton steps]. Conformal, `src/meshmap.jl`: Choi, Lam & Lui 2015; Kazhdan-style Möbius centring. The conformal map crushes limbs exponentially and folded on real CAD files |
+| Sphere map | Of the whitened shape. Radial projection if it is star-shaped (closed form). Otherwise, or if that fits badly, a **progressive** map and the existing conformal one; each start is improved as below and the best fit is kept, or the least stretched of those within 20% of it. Progressive: collapse the mesh to a tetrahedron, put the vertices back one by one inside their ring, minimising stretch. It cannot fold, up to rounding | Progressive: Praun & Hoppe, ACM Trans. Graph. 22 (2003) [not read; own energy and Newton steps]. Conformal, `lib/ModesOnManifoldsCore/src/meshmap.jl`: Choi, Lam & Lui 2015; Kazhdan-style Möbius centring. The conformal map crushes limbs exponentially and folded on real CAD files |
 | Bent or limbed shapes | **Reparameterise to shorten the spectrum**: slide the sphere points along the surface to reduce Σ (l-1)⁴ \|X_l\|², by damped Gauss-Newton over smooth tangent fields, refusing steps that flip a triangle; tried with and without a penalty on uneven area, keeping the better fit. Then **parameter correction**: move each sphere point to the foot of its vertex on the fit, which removes the jitter of the discrete conformal map | Energy: Veerapaneni, Rahimian, Biros & Zorin, J. Comput. Phys. 230 (2011) §6 [read]. Their projected gradient descent, tried first, lowered the energy but not the high-degree tail here. Parameter correction: Hoschek 1988 [not read] |
 | Smooth embedding | **Least-squares harmonic fit to the vertices**, not to the facets, because vertices lie on the surface. If they do not suffice, long facets are bisected first; those points carry the chordal error. The degree is chosen by leave-one-out error | SPHARM shape description: Brechbühler, Gerig & Kübler 1995 [not read] |
-| Solver | Existing `ParametricSurface` with a general metric | `src/conformal.jl` |
+| Solver | Existing `ParametricSurface` with a general metric | `lib/ModesOnManifoldsCore/src/conformal.jl` |
 | Solid | Harmonic extension of the wall plus polynomials that vanish there, chosen to minimise a distortion energy that undoes folds. The harmonic extension alone folded on 5 of 12 generated solids. Retried with a higher degree and more sample points if a fold is found | Untangling: Garanzha et al., ACM Trans. Graph. 40 (2021), arXiv:2102.03069 [read: §2]. Radó's theorem is two-dimensional, as X. Li's note on star-shaped domains also says [read]; that note's own claim concerns maps *from* the solid *to* the ball, not our direction |
 
 Considered and not used: area-preserving maps (spherical density-equalising maps, arXiv:2401.11795
@@ -138,7 +138,7 @@ condition; L = 48), as the degree allowed for the geometry grows:
 Convergence is algebraic, irregular, and slow after degree 12: expect three digits from such parts, two to
 three on the surface. A stepped shaft and an L-bracket map without folding, with geometry errors of 0.8% and
 1.2% of the size at `maxdegree` 24 and volumes off by 0.4% and 0.2%.
-`test/test_cad.jl` pins these: the shaft has moved between 0.8% and 1.4% as the choice of map changed.
+`lib/ModesOnManifoldsCore/test/test_cad.jl` pins these: the shaft has moved between 0.8% and 1.4% as the choice of map changed.
 
 A trap when testing: prescribing exact values on the *fitted* wall hides the geometry error. It gave the
 cube 4e-9.
@@ -191,7 +191,7 @@ core radius, 4e-9; three thin limbs reaching five times, 2e-3; disc plates of th
 the diameter, 0.4% and 1.2%; a T-shaped bar, 1.0%. The solids do not fold.
 
 **Reproducing this**: `bench/cad/accuracy.jl` for the generated shapes, `bench/cad/files.jl` for STL files (its header
-has the paths used), `test/test_cad.jl` for the ceiling (`CAD_SWEEP=true` for all of it), S-bar and heat.
+has the paths used), `lib/ModesOnManifoldsCore/test/test_cad.jl` for the ceiling (`CAD_SWEEP=true` for all of it), S-bar and heat.
 The comparison of band limits (L = 40, 64, 88 and 24, 32, 40) was a one-off and has no script.
 
 Not tested: GPU arrays (the output works on `JLArray`; the mapping itself is CPU code).

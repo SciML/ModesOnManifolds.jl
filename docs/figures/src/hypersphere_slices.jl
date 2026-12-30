@@ -4,7 +4,7 @@
 #     julia --project=bench -t 4 -e "$(cat docs/figures/src/hypersphere_slices.jl)"
 #
 
-using ModesOnManifolds, CairoMakie, Printf
+using ModesOnManifoldsCore, CairoMakie, Printf
 
 bistable!(dU, U, ctx, params, t) = (dU[1] .= U[1] .- U[1] .^ 3)
 allen_cahn(p, ε) = SpectralProblem(p, 1; symbol = (λ, ds, ε) -> (ε^2 .* λ,), nonlinear! = bistable!, params = ε)

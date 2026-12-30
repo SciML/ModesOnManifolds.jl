@@ -6,8 +6,8 @@ FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
 JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-ModesOnManifolds = "6a09c646-c16d-435b-bfd2-cad89f35d65a"
+ModesOnManifoldsCore = "6a09c646-c16d-435b-bfd2-cad89f35d65a"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [sources]
-ModesOnManifolds = {path = "../.."}
+ModesOnManifoldsCore = {path = "../../lib/ModesOnManifoldsCore"}

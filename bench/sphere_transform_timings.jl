@@ -1,5 +1,5 @@
 # julia --project=bench -t 8 bench/sphere_transform_timings.jl
-using ModesOnManifolds, BenchmarkTools, JSON3, Random, LinearAlgebra, FastTransforms, FFTW, CUDA
+using ModesOnManifoldsCore, BenchmarkTools, JSON3, Random, LinearAlgebra, FastTransforms, FFTW, CUDA
 
 const OUTPUT = joinpath(@__DIR__, "results", "sphere_transform_timings.json")
 
@@ -29,7 +29,7 @@ function time_ours(L, T, oversample; threaded, kernels = :auto)
     b = similar(a)
     err = maximum(abs, analyze!(b, p, u) - a)
     return (;
-        solver = "ModesOnManifolds", L, T = string(T), oversample, nlat = d.nlat, nlon = d.nlon,
+        solver = "ModesOnManifoldsCore", L, T = string(T), oversample, nlat = d.nlat, nlon = d.nlon,
         kernels = string(kernels), tasks = threaded ? Threads.nthreads() : 1,
         analyze = measure(@benchmark analyze!($b, $p, $u)),
         synthesize = measure(@benchmark synthesize!($u, $p, $a)),
@@ -87,7 +87,7 @@ function time_cuda(L, T, oversample, kernels)
     b = similar(a)
     err = maximum(abs, analyze!(b, p, u) - a)
     return (;
-        solver = "ModesOnManifolds", L, T = string(T), oversample, nlat = d.nlat, nlon = d.nlon,
+        solver = "ModesOnManifoldsCore", L, T = string(T), oversample, nlat = d.nlat, nlon = d.nlon,
         kernels = "cuda-" * string(kernels), tasks = 1,
         analyze = measure(@benchmark CUDA.@sync analyze!($b, $p, $u)),
         synthesize = measure(@benchmark CUDA.@sync synthesize!($u, $p, $a)),

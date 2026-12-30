@@ -174,7 +174,7 @@ end
 """
     surface_poisson(S, f; rtol, maxiter = 500) -> (; u, iterations)
 
-Solve `-Δ_g u = f` with zero surface mean. The surface mean of `f` has no
+Solve `Δ_g u = f` with zero surface mean. The surface mean of `f` has no
 solution and is dropped, with a warning if it is not negligible. Direct when the
 surface is conformal (`iterations = 0`), otherwise conjugate gradients
 preconditioned by the model Laplacian.
@@ -184,7 +184,7 @@ function surface_poisson(S::ParametricSurface, f; rtol = _solve_tolerance(S), ma
     mean = surface_mean(S, f)
     _warn_mean("surface_poisson: right-hand side", mean, f)
     λ = laplacian_eigenvalues(p)
-    b = analyze(p, S.area_factor .* (f .- mean))
+    b = analyze(p, S.area_factor .* (mean .- f))      # of the positive operator -Δ_g
     a = ifelse.(_resolved(p) .& (λ .!= 0), b ./ (.-_flux_scale(S) .* λ), zero(eltype(b)))
     iterations = S.conformal ? 0 : _solve_stiffness!(a, S, b; rtol, maxiter)
     u = synthesize(p, a)

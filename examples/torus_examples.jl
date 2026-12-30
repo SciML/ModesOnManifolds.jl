@@ -1,5 +1,5 @@
-# julia --project=test -t 4 examples/torus_examples.jl
-using ModesOnManifolds
+# julia --project=lib/ModesOnManifoldsCore/test -t 4 examples/torus_examples.jl
+using ModesOnManifoldsCore
 
 p = plan(TorusDomain((2π, 2π), (64, 64)))
 x, y = nodes(p)

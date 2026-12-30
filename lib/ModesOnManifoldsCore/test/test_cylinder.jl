@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -6,8 +6,8 @@ include("testutils.jl")
 
 module CylinderTests
 
-using Test, ModesOnManifolds, LinearAlgebra, Printf
-using ModesOnManifolds: gausslegendre
+using Test, ModesOnManifoldsCore, LinearAlgebra, Printf
+using ModesOnManifoldsCore: gausslegendre
 using JLArrays: JLArray
 using OrdinaryDiffEq: OrdinaryDiffEq, ODEFunction, ODEProblem
 using OrdinaryDiffEqBDF: OrdinaryDiffEqBDF
@@ -751,7 +751,7 @@ end
 
 @testset "ports: no FFT backend needed" begin
     code = """
-    using ModesOnManifolds
+    using ModesOnManifoldsCore
     x, y = [0.1, 0.0], [0.0, 0.2]
     e = cylinder_ports(CylinderDomain(2, 6, 6; h_side = 1, h_top = 1), x, y, [0.1 0.0; 0.0 0.1]; states = 20)
     sample_operator(e, [0.0], [0.0], [0.5])

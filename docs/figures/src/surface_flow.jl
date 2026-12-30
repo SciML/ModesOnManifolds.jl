@@ -4,7 +4,7 @@
 #     julia --project=bench -t 4 -e "$(cat docs/figures/src/surface_flow.jl)" gpu
 #
 
-using ModesOnManifolds, CairoMakie, Printf, Random
+using ModesOnManifoldsCore, CairoMakie, Printf, Random
 if "gpu" in ARGS
     using CUDA
     CUDA.allowscalar(false)

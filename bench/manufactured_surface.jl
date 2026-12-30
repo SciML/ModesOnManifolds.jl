@@ -4,7 +4,7 @@
 # Writes bench/results/manufactured_surface.json.
 
 using LinearAlgebra, Printf, JSON3
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 include(joinpath(@__DIR__, "meshes.jl"))
 include(joinpath(@__DIR__, "ferrite", "problems.jl"))
 import .FerriteRef as FR
@@ -17,7 +17,7 @@ exact((x, y, z)) = x * y + z^3 / 2 + sin(2x)
 gradu((x, y, z)) = [y + 2cos(2x), x, 3z^2 / 2]
 hessu((x, y, z)) = [-4sin(2x) 1 0; 1 0 0; 0 0 3z]
 
-# -Δ_s u on the level set F = Σ (x_i/a_i)² = 1:
+# Δ_s u on the level set F = Σ (x_i/a_i)² = 1:
 # Δ_s u = Δu - nᵀ(∇²u)n - (div n)(n·∇u).
 function source(q)
     ∇F = [2q[i] / AXES[i]^2 for i in 1:3]
@@ -25,7 +25,7 @@ function source(q)
     n = ∇F / norm(∇F)
     divn = (tr(H) - dot(n, H, n)) / norm(∇F)
     U = hessu(q)
-    return -(tr(U) - dot(n, U, n) - divn * dot(n, gradu(q)))
+    return tr(U) - dot(n, U, n) - divn * dot(n, gradu(q))
 end
 
 function radial_mesh(level)

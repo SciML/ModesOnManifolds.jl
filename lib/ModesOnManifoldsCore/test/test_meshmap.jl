@@ -1,6 +1,6 @@
 module TestMeshMap
 
-using Test, ModesOnManifolds, LinearAlgebra, Printf
+using Test, ModesOnManifoldsCore, LinearAlgebra, Printf
 
 include("meshes.jl")
 
@@ -137,7 +137,7 @@ end
         V = jitter(mesh, 0.4, seed)
         radial = parameterisation_quality(V, mesh.triangles, radial_parameterisation(V, mesh.triangles; center = (0, 0, 0)))
         m = sphere_map(P, V, mesh.triangles)
-        angles = [a for t in mesh.triangles for a in ModesOnManifolds._angles(Tuple(V[i] for i in t))]
+        angles = [a for t in mesh.triangles for a in ModesOnManifoldsCore._angles(Tuple(V[i] for i in t))]
         @printf("jitter 0.4 seed %d: mesh angles %.1f..%.1f deg, map angle %.3f/%.3f, contrast %.2f, flipped %d\n", seed,
             rad2deg.(extrema(angles))..., m.quality.angle_mean, m.quality.angle_max, m.quality.area_contrast, m.quality.flipped)
         @test radial.flipped == 0     # the input itself does not fold

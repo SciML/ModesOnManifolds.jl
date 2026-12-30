@@ -1,9 +1,9 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra, Random
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra, Random
 
 # FFTL is a dependency and the default on every array type. The other test files
 # load FFTW, so the first part runs in a process without it.
 const FFTL_ONLY = raw"""
-using ModesOnManifolds, JLArrays
+using ModesOnManifoldsCore, JLArrays
 JLArrays.allowscalar(false)
 
 for domain in (TorusDomain((2π, 2π), (8, 6)), TorusDomain(ntuple(_ -> 2π, 4), (4, 4, 4, 4)),

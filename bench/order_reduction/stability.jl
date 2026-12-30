@@ -1,8 +1,8 @@
 # Stability of SpectralETDRK4 (Cox–Matthews) and SpectralETDRK4K (Krogstad) for waves and
-# advection. Run: julia --project=test -t 4 bench/order_reduction/stability.jl
+# advection. Run: julia --project=lib/ModesOnManifoldsCore/test -t 4 bench/order_reduction/stability.jl
 
-using ModesOnManifolds, LinearAlgebra, Printf, Random
-const M = ModesOnManifolds
+using ModesOnManifoldsCore, LinearAlgebra, Printf, Random
+const M = ModesOnManifoldsCore
 const SCHEMES = ("Cox–Matthews" => SpectralETDRK4(), "Krogstad" => SpectralETDRK4K())
 final(prob, U0, T, dt, alg) = solve(prob, U0, (0.0, T); dt, alg).u[end]
 joined(xs, format) = join((Printf.format(Printf.Format(format), x) for x in xs), " ")

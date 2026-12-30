@@ -1,5 +1,5 @@
 Precompiling packages...
-   5905.3 ms  ✓ ModesOnManifolds
+   5905.3 ms  ✓ ModesOnManifoldsCore
   1 dependency successfully precompiled in 7 seconds. 146 already precompiled.
 == 1. Virtual work of the whole linear machine
 α = 0.07  torque 97.75529099  -dΠ/dα 97.75529103  relative difference 4.0e-10

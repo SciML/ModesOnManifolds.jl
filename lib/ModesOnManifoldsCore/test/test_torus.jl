@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra, Random
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra, Random
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")

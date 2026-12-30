@@ -4,7 +4,7 @@
 #     julia --project=bench -t 4 -e "$(cat docs/figures/src/jets.jl)"
 #
 
-using ModesOnManifolds, CairoMakie, Printf, Random
+using ModesOnManifoldsCore, CairoMakie, Printf, Random
 
 # Freely decaying turbulence on a sphere rotating at Ω. The inverse cascade stops at the
 # Rhines scale, where eddies turn into Rossby waves, and leaves alternating zonal jets.

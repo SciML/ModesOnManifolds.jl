@@ -2,7 +2,7 @@
 #   julia --project=bench -t 4 examples/readme_animation.jl [output directory]
 # Writes blob_pattern.gif, blob_pattern.mp4 and four stills (default: docs/readme).
 
-using ModesOnManifolds, CairoMakie, LinearAlgebra, Printf
+using ModesOnManifoldsCore, CairoMakie, LinearAlgebra, Printf
 
 include(joinpath(@__DIR__, "..", "bench", "meshes.jl"))
 

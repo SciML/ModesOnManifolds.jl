@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -6,7 +6,7 @@ include("testutils.jl")
 
 module ConformalTests
 
-using Test, ModesOnManifolds, JLArrays
+using Test, ModesOnManifoldsCore, JLArrays
 using ..TestUtils: final, maxdiff
 
 sphere(L, ArrayType = Array; oversample = 2) = plan(SphereDomain(L; oversample), ArrayType)
@@ -16,13 +16,13 @@ sphere(L, ArrayType = Array; oversample = 2) = plan(SphereDomain(L; oversample),
 Y2(X, Y, Z) = X .* Y .+ (3 .* Z .^ 2 .- 1) ./ 4
 Y3(X, Y, Z) = (5 .* Z .^ 3 .- 3 .* Z) ./ 2 .+ X .* Z .* Y
 exact_u(P, t = 0.0, κ = 1.0) = exp(-6κ * t) .* Y2(P...) .+ exp(-12κ * t) .* Y3(P...)
-exact_f(P) = 6 .* Y2(P...) .+ 12 .* Y3(P...)
+exact_f(P) = -6 .* Y2(P...) .- 12 .* Y3(P...)      # Δ of exact_u(P)
 
 # Errors of Laplacian, Poisson and heat against the exact solutions.
 function errors(S; κ = 0.1, T = 0.5, dt = 0.01)
     P, p = S.positions, S.plan
     u0 = exact_u(P)
-    lap = maxdiff(surface_laplacian(S, analyze(p, u0)), .-exact_f(P))
+    lap = maxdiff(surface_laplacian(S, analyze(p, u0)), exact_f(P))
     solution = surface_poisson(S, exact_f(P))
     heat = surface_problem(S, 1; diffusion = (κ,))
     etd = maxdiff(final(heat, (u0,), T; dt)[1], exact_u(P, T, κ))
@@ -294,7 +294,7 @@ end
     exact = @. -(R * sin(θ) + 2r * sin(θ) * cos(θ)) / (r^2 * (R + r * cos(θ)))
     @test maxdiff(surface_laplacian(S, analyze(p, sin.(θ))), exact) < 1e-8
     u = sin.(θ) .+ cos.(φ)
-    f = .-surface_laplacian(S, analyze(p, u))
+    f = surface_laplacian(S, analyze(p, u))
     solution = surface_poisson(S, f)
     @info "torus Poisson" solution.iterations
     @test maxdiff(solution.u, u .- surface_mean(S, u)) < 1e-8

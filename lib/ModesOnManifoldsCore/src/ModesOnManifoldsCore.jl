@@ -1,0 +1,27 @@
+module ModesOnManifoldsCore
+
+include("interface.jl")
+include("fft_fftl.jl")
+include("torus.jl")
+include("sphere.jl")
+include("etdrk4.jl")
+include("conformal.jl")
+include("meshmap.jl")
+include("radial.jl")
+include("ball.jl")
+include("meshio.jl")
+include("parameterize.jl")
+include("progressive.jl")
+include("cad.jl")
+include("solidmap.jl")
+include("hypersphere.jl")
+include("hyperball.jl")
+include("cylinder.jl")
+include("solidtorus.jl")
+include("annulus.jl")
+include("vector.jl")
+include("vector_sphere.jl")
+include("vector_surface.jl")
+include("vector_ball.jl")
+
+end

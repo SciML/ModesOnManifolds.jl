@@ -1,4 +1,4 @@
-using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
+using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
@@ -6,7 +6,7 @@ include("testutils.jl")
 
 module VectorTests
 
-using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf, Random
+using Test, ModesOnManifoldsCore, JLArrays, LinearAlgebra, Printf, Random
 using ..TestUtils: final, maxdiff, orders
 
 maxmod(x) = maximum(abs, x)
@@ -29,9 +29,9 @@ smooth(p, v; k = 3) = map(a -> exp.(laplacian_eigenvalues(p) ./ k^2) .* a, v)
 # Coefficients of the nonlinear term alone, as a tuple of fields.
 function nonlinear_part(prob, A::Tuple)
     p = prob.plan
-    u = ModesOnManifolds.new_state(p, length(A))
+    u = ModesOnManifoldsCore.new_state(p, length(A))
     foreach((i, a) -> selectdim(u, ndims(u), i) .= a, eachindex(A), A)
-    out = ModesOnManifolds.nonlinear_term!(zero(u), ETDStepper(prob, 0.1; alg = SpectralETD1()), u, 0.0)
+    out = ModesOnManifoldsCore.nonlinear_term!(zero(u), ETDStepper(prob, 0.1; alg = SpectralETD1()), u, 0.0)
     return ntuple(i -> collect_field(out, i), length(A))
 end
 collect_field(u, i) = copy(selectdim(u, ndims(u), i))
@@ -401,7 +401,7 @@ end
 function spectral_radius(prob, h)
     p = prob.plan
     s = ETDStepper(prob, h)
-    u = ModesOnManifolds.new_state(p, 6)
+    u = ModesOnManifoldsCore.new_state(p, 6)
     kept = findall(abs.(p.filter .* one.(laplacian_eigenvalues(p))) .> 0)
     coordinates = [(k, i, unit) for k in kept, i in 1:6, unit in (1.0 + 0im, 1.0im) if !(k == kept[1] && unit == 1im)]
     columns = map(coordinates) do (k, i, unit)
@@ -809,7 +809,7 @@ end
     @printf("    %4s %12s %12s\n", "L", "E_tan", "B_r")
     errors = map((12, 18, 24, 30)) do L
         p = CavityPlan(L)
-        u = ModesOnManifolds.new_state(p, 6)
+        u = ModesOnManifoldsCore.new_state(p, 6)
         for l in 1:3, m in 0:l
             u[l+1, m+1, 1:2, 1:4] .= 1
         end
@@ -845,7 +845,7 @@ end
 
     # All modes at once.
     rng = MersenneTwister(3)
-    u = ModesOnManifolds.new_state(p, 6)
+    u = ModesOnManifoldsCore.new_state(p, 6)
     λ = Array(laplacian_eigenvalues(p.magnetic))
     n = size(laplacian_eigenvalues(p.electric), 3)
     host = zeros(ComplexF64, size(u))
@@ -909,7 +909,7 @@ end
         electric(ctx) = to_grid(ctx.plan, ctx.a)[1:3]
         ohm!(J, ctx, q, t) = foreach((j, d) -> j .= σ .* d, J, electric(ctx))
         hall!(J, ctx, q, t) = (D = electric(ctx); J[1] .= .-sin.(θ) .* D[3]; J[2] .= .-cos.(θ) .* D[3]; J[3] .= cos.(θ) .* D[2] .+ sin.(θ) .* D[1])
-        u = ModesOnManifolds.new_state(p, 6)
+        u = ModesOnManifoldsCore.new_state(p, 6)
         u[2:4, 2, 1, [1, 4]] .= 1
         start = to_grid(p, u)
         ohmic, hall = map((ohm!, hall!)) do current!

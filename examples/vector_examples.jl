@@ -1,9 +1,9 @@
 # Vector problems on the flat torus.
-#   julia --project=test -t 4 examples/vector_examples.jl                    short examples
-#   julia --project=test -t 4 examples/vector_examples.jl tgv 64 0.025       3D Taylor-Green, grid size, time step
+#   julia --project=lib/ModesOnManifoldsCore/test -t 4 examples/vector_examples.jl                    short examples
+#   julia --project=lib/ModesOnManifoldsCore/test -t 4 examples/vector_examples.jl tgv 64 0.025       3D Taylor-Green, grid size, time step
 #   julia --project=bench examples/vector_examples.jl tgv 256 0.005 gpu      the same on CuArray
 # The Taylor-Green run writes bench/results/taylor_green_<n>.json.
-using ModesOnManifolds, Printf
+using ModesOnManifoldsCore, Printf
 
 # Time, volume-averaged energy and dissipation rate -dE/dt of the 512³ dealiased
 # pseudo-spectral reference solution of the International Workshops on High-Order CFD

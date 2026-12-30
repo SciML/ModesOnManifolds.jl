@@ -1,11 +1,11 @@
-# ModesOnManifoldsSymbolic
+# ModesOnManifolds
 
 Write a PDE on a closed domain as a
 [ModelingToolkit](https://docs.sciml.ai/ModelingToolkit/stable/) `PDESystem`, `discretize` it,
 `solve` it. `SpectralDiscretization` is a [PDEBase](https://github.com/SciML/PDEBase.jl)
 discretization, used like those of MethodOfLines and FiniteElementMethod: PDEBase parses the
 system, `discretize(pdesys, SpectralDiscretization(Ω, t; L = 63))` (no `t` for a steady problem),
-and `symbolic_discretize` returns `(problem, tspan)`. The work is done by the spectral solver in ModesOnManifolds: spherical harmonics or
+and `symbolic_discretize` returns `(problem, tspan)`. The work is done by the spectral solver in ModesOnManifoldsCore: spherical harmonics or
 Fourier modes, with exponential time differencing that treats the constant-coefficient linear
 part exactly.
 
@@ -17,7 +17,7 @@ it yourself and pass `plan_kwargs = (; fft = FFTW)` to `SpectralDiscretization`.
 Gray–Scott on a sphere:
 
 ```julia
-using ModesOnManifoldsSymbolic, ModelingToolkit, DomainSets
+using ModesOnManifolds, ModelingToolkit, DomainSets
 using ModelingToolkit: t_nounits as t, D_nounits as Dt
 @parameters Du Dv F k
 @variables x y z u(..) v(..)
@@ -97,7 +97,7 @@ A triangle mesh of genus 0 goes through the same callback (CPU arrays):
 states.
 
 ```julia
-using ModesOnManifoldsSymbolic, ModelingToolkit, DomainSets
+using ModesOnManifolds, ModelingToolkit, DomainSets
 using ModelingToolkit: t_nounits as t, D_nounits as Dt
 @variables x y u(..); U = u(t, x, y); Ω = FlatTorus(2π, 2π)
 @named ac = PDESystem([Dt(U) ~ 0.01 * Δ(U) + U - U^3], [u(0, x, y) ~ 0.3 * sin(2x) * cos(3y)],

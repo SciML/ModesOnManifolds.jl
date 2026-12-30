@@ -1,4 +1,4 @@
-# ModesOnManifolds against Ferrite on the unit sphere: error against wall time.
+# ModesOnManifoldsCore against Ferrite on the unit sphere: error against wall time.
 #   julia --project=bench -t 8 bench/compare_sphere.jl <problem>... [smoke|quick]
 # problem: poisson heat wave allen_cahn gray_scott, or all. Writes
 # bench/results/compare_sphere_<problem>.json; compare/report.jl merges and plots.
@@ -8,7 +8,7 @@
 # `quick` under `-t 4` re-times only the threaded spectral rows, into ..._quick4.json.
 
 using LinearAlgebra, SparseArrays, Printf, JSON3
-import ModesOnManifolds as HL
+import ModesOnManifoldsCore as HL
 include(joinpath(@__DIR__, "meshes.jl"))
 include(joinpath(@__DIR__, "ferrite", "problems.jl"))
 import .FerriteRef as FR
@@ -126,7 +126,7 @@ function numerical_reference(case)
     fine = solve_at(Lref, nref)
     coarse = solve_at(3Lref ÷ 4, nref ÷ 2)
     own = relative_error(coarse, fine)
-    info = (; solver = "ModesOnManifolds ETDRK4", L = Lref, nsteps = nref, error_estimate = own,
+    info = (; solver = "ModesOnManifoldsCore ETDRK4", L = Lref, nsteps = nref, error_estimate = own,
         compared_with = (; L = 3Lref ÷ 4, nsteps = nref ÷ 2))
     println("reference: ", info)
     flush(stdout)

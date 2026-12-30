@@ -33,7 +33,7 @@ const RECORDS = Any[]
 const SKIPPED = String[]
 
 # the package is moving: identify the source that was timed
-const SOURCE = let dir = joinpath(@__DIR__, "..", "..", "src")
+const SOURCE = let dir = joinpath(@__DIR__, "..", "..", "lib", "ModesOnManifoldsCore", "src")
     string(hash(join(read(f, String) for f in readdir(dir; join = true) if isfile(f))); base = 16)
 end
 

@@ -1,8 +1,8 @@
 # Shapes, exact solutions and eigenvalue references for the CAD pipeline, shared by
 # test_cad.jl and the scripts in bench/cad. Every shape is generated.
 
-using ModesOnManifolds, LinearAlgebra, Printf
-const MM = ModesOnManifolds
+using ModesOnManifoldsCore, LinearAlgebra, Printf
+const MM = ModesOnManifoldsCore
 include("meshes.jl")
 
 # ---- Shapes. Tessellations are deliberately not images of the icosphere where noted. ----
@@ -120,7 +120,7 @@ relative(S, integrate_, u, v) = sqrt(integrate_(S, (u .- v) .^ 2) / integrate_(S
 
 function surface_poisson_error(S, level)
     u = field.(S.positions...)
-    f = .-surface_laplacian_of_field.((level,), S.positions...)
+    f = surface_laplacian_of_field.((level,), S.positions...)
     r = surface_poisson(S, f .- surface_mean(S, f); rtol = 1e-12)
     return relative(S, surface_integrate, r.u, u .- surface_mean(S, u)), r.iterations
 end
@@ -214,7 +214,7 @@ end
 function surface_eigenvalues(S, count)
     x, y, z = S.positions
     start = [u .- surface_mean(S, u) for u in (x, y, z, x .* y, y .* z, x .* z, x .^ 2, z .^ 2, x .* y .* z, z .^ 3, x .* z .^ 2, y .* z .^ 2)]
-    return lowest_eigenvalues(u -> surface_poisson(S, u .- surface_mean(S, u); rtol = 1e-9).u, (u, v) -> surface_integrate(S, u .* v), start, count)
+    return lowest_eigenvalues(u -> surface_poisson(S, surface_mean(S, u) .- u; rtol = 1e-9).u, (u, v) -> surface_integrate(S, u .* v), start, count)
 end
 function dirichlet_eigenvalues(S, count)
     x, y, z = S.positions

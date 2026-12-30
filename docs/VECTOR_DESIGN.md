@@ -1,8 +1,8 @@
 # Vector fields beyond the flat torus and the round sphere
 
-Design note for stage V3. Built on stages V1 (torus, `src/vector.jl`) and V2 (sphere,
-`src/vector_sphere.jl`), items 1 and 2 of the table now exist: `src/vector_surface.jl` and
-`src/vector_ball.jl`, tested in `test/test_vector.jl`. Items 3 to 8 are design only.
+Design note for stage V3. Built on stages V1 (torus, `lib/ModesOnManifoldsCore/src/vector.jl`) and V2 (sphere,
+`lib/ModesOnManifoldsCore/src/vector_sphere.jl`), items 1 and 2 of the table now exist: `lib/ModesOnManifoldsCore/src/vector_surface.jl` and
+`lib/ModesOnManifoldsCore/src/vector_ball.jl`, tested in `lib/ModesOnManifoldsCore/test/test_vector.jl`. Items 3 to 8 are design only.
 Statements marked *checked* were verified numerically on 2026-12-30 with throwaway scripts.
 
 ## Recommendation
@@ -28,7 +28,7 @@ Solenoidal fields are written with two scalars,
     w = curl(T r) + curl curl(P r),    curl w = curl(-ΔP r) + curl curl(T r),
 
 `T` toroidal and `P` poloidal. A smooth `w` corresponds to smooth `T`, `P`, so the regular
-radial functions of `src/ball.jl` are the right ones. On a shell of radius r, with `∇₁` the
+radial functions of `lib/ModesOnManifoldsCore/src/ball.jl` are the right ones. On a shell of radius r, with `∇₁` the
 unit-sphere gradient,
 
     w_r = l(l+1) P / r,    w_tan = ∇₁(P' + P/r) - r̂ × ∇₁T,
@@ -126,7 +126,7 @@ The scheme is one basis per wall type, as in the ball, and needs the same compos
   Tests: Womersley flow, Stokes eigenvalues, linear stability of Poiseuille flow.
 - **Free-slip ends, no-slip side:** sines and cosines in z, the same structure.
 - **No slip everywhere:** the no-slip conditions tie radial and axial dependence together, so
-  the Stokes operator is not a Kronecker sum, and `src/cylinder.jl` cannot be extended by
+  the Stokes operator is not a Kronecker sum, and `lib/ModesOnManifoldsCore/src/cylinder.jl` cannot be extended by
   choosing other one-dimensional bases. Options: (i) a dense divergence-free eigenproblem in
   (r, z) for every m, which keeps an exact linear part but raises the transform cost from
   `O(N³M)` to `O(N⁴M)`; (ii) potentials with an influence matrix for the walls, worked out by
@@ -219,6 +219,6 @@ into the space around them, which is a problem of type (b). I would not build th
 1. A composite plan: several scalar plans with different wall conditions behind one state.
    Exists for the ball (`CavityPlan`).
 2. Vector transforms on shells, from V2, with radial tables `R`, `R'` and `R/r`.
-   Exists in `src/vector_ball.jl`.
+   Exists in `lib/ModesOnManifoldsCore/src/vector_ball.jl`.
 3. A propagator for oscillatory linear parts with an explicit remainder that does not amplify,
    for media varying in space (V1 found weak growth with ETDRK4).

@@ -1,14 +1,14 @@
 # Regression pins: the exact Float64 output of small deterministic problems, so that a
 # refactoring can be checked to change nothing.
 #
-# `PIN_RECORD=true julia --project=test test/test_pins.jl` prints a new table. The bits depend
+# `PIN_RECORD=true julia --project=lib/ModesOnManifoldsCore/test test/test_pins.jl` prints a new table. The bits depend
 # on the CPU, the Julia version and bounds checking, so digests are compared only where
 # they were recorded (`PLATFORM`); elsewhere the weighted sums are compared to 1e-9.
 
 module PinTests
 
-using Test, ModesOnManifolds, LinearAlgebra
-using ModesOnManifolds: ModesOnManifolds as MM
+using Test, ModesOnManifoldsCore, LinearAlgebra
+using ModesOnManifoldsCore: ModesOnManifoldsCore as MM
 
 platform() = "julia $VERSION, $(Sys.CPU_NAME), FFTL $(pkgversion(MM.FFTL)), check-bounds $(Base.JLOptions().check_bounds)"
 
@@ -19,8 +19,10 @@ flat(x::AbstractArray) = reduce(vcat, map(flat, vec(Array(x))); init = Float64[]
 flat(x::AbstractArray{<:Union{Float64, ComplexF64}}) = copy(reinterpret(Float64, vec(Array(x))))
 flat(x::Union{Tuple, NamedTuple}) = reduce(vcat, map(flat, values(x)); init = Float64[])
 
-# FNV-1a over the bit patterns: `hash` may change between Julia versions.
-digest(v) = foldl((h, x) -> (h ⊻ reinterpret(UInt64, x)) * 0x00000100000001b3, v; init = 0xcbf29ce484222325)
+# FNV-1a over the bytes: `hash` may change between Julia versions. Whole words would not do,
+# since the multiplication never carries a change of the sign bit into the other bits.
+digest(v) = foldl((h, byte) -> (h ⊻ byte) * 0x00000100000001b3, reinterpret(UInt8, v); init = 0xcbf29ce484222325)
+@assert digest([1.0, 2.0]) != digest([-1.0, -2.0])
 summary_(v) = sum(v[k] * cos(0.7k) for k in eachindex(v); init = 0.0)
 size_(v) = sum(abs, v; init = 0.0)
 
@@ -275,42 +277,42 @@ const PLATFORM = "julia 1.12.6, alderlake, FFTL 0.3.6, check-bounds 0"
 
 # name => (digest, weighted sum, sum of absolute values)
 const RECORDED = Dict{String, Tuple{UInt64, Float64, Float64}}(
-    "torus 1D" => (0x688327946764b7b7, -7.182506730428754, 241.40196305467722),
-    "torus 2D" => (0xa28feb7a3aa3aa90, -9.362939539653363, 6811.921500848745),
-    "torus 3D" => (0xdb12a54e19b5f1a9, -6.057087462283057, 124.69307646647644),
-    "sphere" => (0x888a980e6a773f71, -97.12901250352255, 1765.5590525895243),
-    "ball dirichlet" => (0x45fe2e33dbf48813, -324.89041278570386, 10566.292619148018),
-    "hyperball d = 3 dirichlet" => (0x22937825976f9698, 60.46166382397689, 4230.184828430799),
-    "hyperball d = 4 dirichlet" => (0xc1069e839dbd33f6, 161.65062425201364, 8493.336500475069),
-    "ball neumann" => (0x851c1fec931282a8, 413.30696710669355, 31719.345878553257),
-    "hyperball d = 3 neumann" => (0xc8be3f43739a248c, -51.365679243148605, 12260.248803536235),
-    "hyperball d = 4 neumann" => (0x550e8bed59b039b9, -764.1778298636161, 27955.168095015175),
-    "ball 1.5" => (0x1d5b777c278aed8e, 431.5472270473313, 33379.477613931296),
-    "hyperball d = 3 1.5" => (0xe834e5545b06329e, -51.98204886881998, 13040.116607787202),
-    "hyperball d = 4 1.5" => (0xbdb81816e1e79d36, -770.8240103042162, 29714.843673335276),
-    "ball kernels = :kernel" => (0x8df5ed389dc9677e, 110.86413588531589, 2378.127687716351),
-    "ball kernels = :generic" => (0x8df5ed389dc9677e, 110.86413588531589, 2378.127687716351),
-    "hypersphere" => (0x6d50127e670c9380, 1.2246438146936818, 894.6569030748802),
-    "cylinder Robin" => (0xc217480efd280a77, -98.48752386370636, 35234.515214393876),
-    "cylinder fixed" => (0xc5528e051da59f67, 477.96439105426396, 19526.8555719592),
-    "cylinder insulated" => (0x53ca322e11f581bb, -65.24603675491606, 33830.2010795971),
-    "cylinder periodic" => (0xe4411b66a4137707, 8.370977250570315, 4716.753494195601),
-    "solid torus Neumann" => (0x7211df660b2ac2d8, 50.914426829139146, 7919.381932317959),
-    "solid torus Robin" => (0x28471609e310ce91, 43.39882789275366, 8876.852276736294),
-    "solid torus Dirichlet" => (0x295b5de387297ce2, 109.7275738209265, 14817.872704855821),
-    "annulus flux" => (0x38074442db74350c, 4.871873271166985, 141.2399058813228),
-    "annulus mixed" => (0xbc37fa2824b1f27c, 4.200159995890272, 53.78018831986535),
-    "surface general" => (0x33665a37de1d7c8a, 15.938116116873914, 9629.565330708809),
-    "surface conformal" => (0x4e7e497d247c9d31, 28.0311642504982, 9754.218020805056),
-    "surface on a torus plan" => (0xa9495a7d8d1c2e77, 5.559922588497902, 803.9249834262143),
-    "mapped ball dirichlet" => (0x01b07f5c4c6be3b6, 36.51040756120199, 27529.79814727167),
-    "mapped ball neumann" => (0x477f30a7f7978dde, 540.6227200209231, 27127.815255072434),
-    "mapped ball 0.8" => (0xcf57d4d03a1adb6a, 752.7494326792792, 31230.22029748141),
-    "surface of a ball as a solid" => (0x3827b3f39d615640, 17.41254753176684, 8416.249089521367),
-    "mesh map" => (0x2d7a0a3b4badc378, 2.3367080144601644, 2066.594894500231),
-    "Navier-Stokes" => (0x97f5cc961a0bfaf5, 2.775702215695964, 424.6973210327293),
-    "Maxwell" => (0x97e514cd1574af83, -55.340345222082554, 1736.9659585727507),
-    "cylinder internals" => (0xf59666e97f4ae28b, -1992.1443623777811, 9552.876899108067),
+    "torus 1D" => (0x54cac4f5eb137838, -7.182506730428754, 241.40196305467722),
+    "torus 2D" => (0x57a9e4ec72055532, -9.362939539653363, 6811.921500848745),
+    "torus 3D" => (0x0a760bc186847f78, -6.057087462283057, 124.69307646647644),
+    "sphere" => (0x1c13ad3c2a2f2553, -97.12901250352255, 1765.5590525895243),
+    "ball dirichlet" => (0x6edab9b561539a83, -324.89041278570386, 10566.292619148018),
+    "hyperball d = 3 dirichlet" => (0x63e4b85bd535cc96, 60.46166382397689, 4230.184828430799),
+    "hyperball d = 4 dirichlet" => (0x9e8f883c52a86f2f, 161.65062425201364, 8493.336500475069),
+    "ball neumann" => (0xf0dba1a6fb0a15d0, 413.30696710669355, 31719.345878553257),
+    "hyperball d = 3 neumann" => (0x08498ae31f5c71c5, -51.365679243148605, 12260.248803536235),
+    "hyperball d = 4 neumann" => (0x782d797aef57ac95, -764.1778298636161, 27955.168095015175),
+    "ball 1.5" => (0x29f341976298ae66, 431.5472270473313, 33379.477613931296),
+    "hyperball d = 3 1.5" => (0xa8dbe5bb979a3e94, -51.98204886881998, 13040.116607787202),
+    "hyperball d = 4 1.5" => (0xaa0eb739b41aad1d, -770.8240103042162, 29714.843673335276),
+    "ball kernels = :kernel" => (0x1850a601dfb44a51, 110.86413588531589, 2378.127687716351),
+    "ball kernels = :generic" => (0x1850a601dfb44a51, 110.86413588531589, 2378.127687716351),
+    "hypersphere" => (0x7323c63ea1c007d2, 1.2246438146936818, 894.6569030748802),
+    "cylinder Robin" => (0x2895f633901ae587, -98.48752386370636, 35234.515214393876),
+    "cylinder fixed" => (0x914908e2b71d7881, 477.96439105426396, 19526.8555719592),
+    "cylinder insulated" => (0xcb3cae8dd6b0ce34, -65.24603675491606, 33830.2010795971),
+    "cylinder periodic" => (0x3db5a1c821f749ae, 8.370977250570315, 4716.753494195601),
+    "solid torus Neumann" => (0x9847268ce925b64d, 50.914426829139146, 7919.381932317959),
+    "solid torus Robin" => (0xb5dac659fd07cf89, 43.39882789275366, 8876.852276736294),
+    "solid torus Dirichlet" => (0x649dcb2f3b184a59, 109.7275738209265, 14817.872704855821),
+    "annulus flux" => (0xb4b7699e339069a1, 4.871873271166985, 141.2399058813228),
+    "annulus mixed" => (0x96495bdc99ab6893, 4.200159995890272, 53.78018831986535),
+    "surface general" => (0x964d172f03136c88, 15.890115272048092, 9629.565330708809),
+    "surface conformal" => (0xb8fe5823b2350fc5, 28.060871708340386, 9754.218020805056),
+    "surface on a torus plan" => (0x96d2cd017073d496, 20.015283334518656, 803.9249834262143),
+    "mapped ball dirichlet" => (0x3771abdd3cb8bca6, 36.51040756120199, 27529.79814727167),
+    "mapped ball neumann" => (0xc219135045678d40, 540.6227200209231, 27127.815255072434),
+    "mapped ball 0.8" => (0x5353afba32dd4c14, 752.7494326792792, 31230.22029748141),
+    "surface of a ball as a solid" => (0xdd263d94dffc7bfc, 17.41254753176684, 8416.249089521367),
+    "mesh map" => (0xa877c5e21a2daee4, 2.3367080144601644, 2066.594894500231),
+    "Navier-Stokes" => (0x252417dc132fd6af, 2.775702215695964, 424.6973210327293),
+    "Maxwell" => (0xc5f42319d19acc9a, -55.340345222082554, 1736.9659585727507),
+    "cylinder internals" => (0x916d6a887e7e2add, -1992.1443623777811, 9552.876899108067),
 )
 
 function run_pins()

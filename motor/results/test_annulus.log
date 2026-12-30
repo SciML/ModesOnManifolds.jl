@@ -1,5 +1,5 @@
 Precompiling packages...
-   5023.2 ms  ✓ ModesOnManifolds
+   5023.2 ms  ✓ ModesOnManifoldsCore
   1 dependency successfully precompiled in 5 seconds. 146 already precompiled.
 Test Summary:                        | Pass  Total  Time
 closed-form Dirichlet-to-Neumann map |    9      9  2.8s

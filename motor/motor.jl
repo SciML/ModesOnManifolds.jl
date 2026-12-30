@@ -2,8 +2,8 @@
 # with a saturation curve, and three ways to join them across the air gap. Unknown: axial
 # vector potential A, B = (∂A/∂y, -∂A/∂x). SI units, per metre of axial length.
 
-using Ferrite, LinearAlgebra, SparseArrays, ModesOnManifolds, Printf, Statistics
-using ModesOnManifolds: AirGap, airgap_matrix, airgap_torque, airgap_field, airgap_energy
+using Ferrite, LinearAlgebra, SparseArrays, ModesOnManifoldsCore, Printf, Statistics
+using ModesOnManifoldsCore: AirGap, airgap_matrix, airgap_torque, airgap_field, airgap_energy
 
 const μ0 = 4π * 1.0e-7
 const ν0 = 1 / μ0

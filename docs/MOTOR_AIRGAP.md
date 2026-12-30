@@ -316,7 +316,7 @@ The highest order in the last row is scaled from the fixture and was not checked
    numbers to round-off, not the exact ones.
 2. Two current sheets `K_r cos(pθ)` and `K_s cos(pθ - δ)` on the circles in empty space, torque
    `π/2 μ0 K_r K_s r2² (r1/r2)^(p+1) sin(δ - pα)`. This also tests the two sides
-   (`test/test_annulus.jl`, error 1.0e-5 with 180 and 210 nodes).
+   (`lib/ModesOnManifoldsCore/test/test_annulus.jl`, error 1.0e-5 with 180 and 210 nodes).
 3. The slotless machine (`motor/check_slotless.jl`), then the slotted one: with saturating iron and
    under load the reference has a mean torque of 98.342 and a ripple of 17.25 N m/m.
 
@@ -334,6 +334,6 @@ The highest order in the last row is scaled from the fixture and was not checked
 - The comparison covers first-order bands only. Second-order bands and mortar methods were not
   compared, and the sliding band is our implementation, not FEMM.
 - One antiperiodic pole was tested against the full circle for the block alone
-  (`test/test_annulus.jl`). The slotted machine was always run as a full circle.
+  (`lib/ModesOnManifoldsCore/test/test_annulus.jl`). The slotted machine was always run as a full circle.
 - The B-H curve is invented (Marrocco's formula). The shaft circle is a free boundary, so the
   shaft acts as ideal iron.

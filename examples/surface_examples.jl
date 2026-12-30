@@ -1,9 +1,9 @@
 # PDEs on curved surfaces. Run from the repository root:
-#   julia --project=test -t 8 examples/surface_examples.jl            # demos
-#   julia --project=test -t 8 examples/surface_examples.jl study      # splitting study
+#   julia --project=lib/ModesOnManifoldsCore/test -t 8 examples/surface_examples.jl            # demos
+#   julia --project=lib/ModesOnManifoldsCore/test -t 8 examples/surface_examples.jl study      # splitting study
 #   julia --project=bench -t 8 examples/surface_examples.jl figures   # docs/figures/*.png
 
-using ModesOnManifolds, LinearAlgebra, Printf
+using ModesOnManifoldsCore, LinearAlgebra, Printf
 "figures" in ARGS && @eval using CairoMakie
 
 radius(θ, φ) = begin
@@ -80,7 +80,7 @@ matrix(f, p, d) = reduce(hcat, [pack(f(unpack(Float64.(eachindex(d) .== j), p, d
 
 # The one-step matrix of SpectralETDRK4 for u' = Λu + Bu, from the stepper's own weights.
 function step_matrix(λc, B, h)
-    weights = [ModesOnManifolds.method_weights(SpectralETDRK4(), h, ModesOnManifolds.phi_functions, complex(h * l)) for l in λc]
+    weights = [ModesOnManifoldsCore.method_weights(SpectralETDRK4(), h, ModesOnManifoldsCore.phi_functions, complex(h * l)) for l in λc]
     E, E2, Q, f1, g2, f3 = ntuple(k -> Diagonal(real.(getindex.(weights, k))), 6)
     a = E2 + Q * B
     Na = B * a
@@ -262,9 +262,9 @@ function convergence_figure()
             S = ParametricSurface(p, mobius_embedding(p; strength = s, axis = (1, 2, 2))...; conformal_tol = Inf)
             X, Y, Z = S.positions
             u = X .* Y .+ (5 .* Z .^ 3 .- 3 .* Z) ./ 2
-            f = 6 .* X .* Y .+ 6 .* (5 .* Z .^ 3 .- 3 .* Z)
+            f = -6 .* X .* Y .- 6 .* (5 .* Z .^ 3 .- 3 .* Z)
             (maximum(abs, surface_area(S) - 4π) + eps(),
-             maximum(abs, surface_laplacian(S, analyze(p, u)) .+ f),
+             maximum(abs, surface_laplacian(S, analyze(p, u)) .- f),
              maximum(abs, surface_poisson(S, f .- surface_mean(S, f)).u .- u .+ surface_mean(S, u)))
         end
         axis = Axis(fig[1, i]; yscale = log10, xlabel = "L", ylabel = "max error",

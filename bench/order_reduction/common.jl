@@ -1,10 +1,10 @@
 # Temporal orders of SpectralETDRK4 (Cox–Matthews) and SpectralETDRK4K (Krogstad) at the
 # walls of the solids, against exact solutions with κ = 0.09 to T = 1. The figures of
 # docs/NOTES.md, "Order reduction at walls", come from trace_cases.jl, lift_and_gradient.jl and
-# cylinder_ring.jl. Run: julia --project=test -t 4 bench/order_reduction/<file>
+# cylinder_ring.jl. Run: julia --project=lib/ModesOnManifoldsCore/test -t 4 bench/order_reduction/<file>
 
-using ModesOnManifolds, Printf
-const M = ModesOnManifolds
+using ModesOnManifoldsCore, Printf
+const M = ModesOnManifoldsCore
 const κ = 0.09
 const STEPS = (4, 8, 16, 32, 64, 128)
 const SCHEMES = ("Cox–Matthews" => SpectralETDRK4(), "Krogstad" => SpectralETDRK4K())

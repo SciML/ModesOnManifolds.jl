@@ -1,6 +1,6 @@
 # julia --project=bench/purefft bench/purefft/gpu_app.jl
 # Whole operations on the A100 with the default FFTL plans against `fft = CUDA.CUFFT`.
-using CUDA, ModesOnManifolds, BenchmarkTools, LinearAlgebra, Random, JSON3
+using CUDA, ModesOnManifoldsCore, BenchmarkTools, LinearAlgebra, Random, JSON3
 import FFTL
 CUDA.allowscalar(false)
 const DEVICE = CUDA.name(CUDA.device())

@@ -3,7 +3,7 @@
 if !isdefined(Main, :TestUtils)
     @eval Main module TestUtils
 
-    using ModesOnManifolds, Printf
+    using ModesOnManifoldsCore, Printf
     using JLArrays: JLArray
 
     # `--cuda` on the command line runs the device cases on CuArray (bench environment).
