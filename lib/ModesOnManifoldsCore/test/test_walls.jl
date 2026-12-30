@@ -181,6 +181,15 @@ mix(c1, g1, c2, g2) = map((a, b) -> c1 .* a .+ c2 .* b, g1, g2)
 error_at_end(problem, exact, n; alg) =
     maximum(maxdiff.(solve(problem, exact(0.0), (0.0, 1.0); dt = 1 / n, alg).u[end], exact(1.0)))
 
+# Bounds on the order of `SpectralETDRK4` from 20 to 40 steps, on both sides. Measured: 2.12 to 2.73 with
+# `u ∂u`; with a reaction 2.99 and 3.15 on the annulus and 3.37 on the solid torus, both with a fixed
+# wall, and 3.77 to 4.08 elsewhere.
+function cox_matthews_order(what, name, d)
+    what == "u ∂u" && return (2.0, 2.9)
+    any(isinf, wall_faces(d)) || return (3.6, 4.3)
+    return name == "annulus" ? (2.8, 3.4) : name == "solid torus" ? (3.1, 3.6) : (3.6, 4.3)
+end
+
 @testset "wall data that move, $kind" for (kind, h) in KINDS
     println("\nwall data that move, $kind: max errors at t = 1")
     for (name, d0) in walled(false; oversample = 2)
@@ -227,10 +236,67 @@ error_at_end(problem, exact, n; alg) =
             errs = [error_at_end(problem, exact, n; alg) for n in ns]
             report("$what, $(nameof(typeof(alg)))", ns, errs)
             alg isa SpectralETDRK4 || (@test errs[2] < 1e-4)
+            if alg isa SpectralETDRK4
+                low, high = cox_matthews_order(what, name, d)
+                @test low < orders(errs)[1] < high
+            end
             # Gradient terms at walls reduce the order of the exponential schemes.
             alg isa SpectralETDRK4K && (@test orders(errs)[1] > (what == "u ∂u" ? 2.2 : 3.6))
             alg isa SpectralBDF && (@test orders(errs)[1] > 3.7)
         end
+    end
+end
+
+function allocated(f::F, args...) where {F}
+    f(args...)
+    return @allocated f(args...)
+end
+# A stepper with a reaction, and data in arrays that are used again.
+function reaction_stepper(p, g)
+    data = map(copy, g)
+    walls(_, t) = (foreach((x, y) -> x .= cos(t) .* y, data, g); (data,))
+    react!(dU, U, _, _, _) = (dU[1] .= U[1] .- U[1] .^ 3; nothing)
+    problem = SpectralProblem(p, 1; symbol = (λ, _, _) -> (λ,), nonlinear! = react!, walls = isempty(g) ? nothing : walls)
+    return ETDStepper(problem, 0.01; alg = SpectralETDRK4K()), MM.new_state(p, 1)
+end
+
+# Bytes per call, about 1.4 times the largest of the three kinds of wall as measured.
+const BYTES = Dict(
+    "ball" => (load = 0, lift = 9_000, gradient = 85_000, step = 85_000),
+    "4-ball" => (load = 10_000, lift = 27_000, gradient = 90_000, step = 250_000),
+    "cylinder" => (load = 12_000, lift = 4_000, gradient = 11_000, step = 60_000),
+    "periodic cylinder" => (load = 4_000, lift = 2_000, gradient = 4_000, step = 20_000),
+    "solid torus" => (load = 300, lift = 13_000, gradient = 36_000, step = 56_000),
+    "annulus" => (load = 16_000, lift = 33_000, gradient = 70_000, step = 780_000),
+)
+
+@testset "allocations, $name" for (name, d0) in walled(false)
+    for (kind, h) in KINDS[1:3]
+        p = plan(with_kind(d0, h))
+        g = data_of(p, W1)
+        b, w, v = wall_load(p, g), wall_lift(p, g), wall_lift_gradient(p, g)
+        stepper, u = reaction_stepper(p, g)
+        bytes = (load = allocated(wall_load!, b, p, g), lift = allocated(wall_lift!, w, p, g),
+            gradient = allocated(wall_lift_gradient!, v, p, g), step = allocated(step!, stepper, u, 0.0))
+        println("bytes per call, $name, $kind: ", bytes, ", step without walls ", allocated(step!, reaction_stepper(p, (;))..., 0.0))
+        @test all(map(<=, bytes, BYTES[name]))
+    end
+end
+
+@testset "step limit for explicit advection" begin
+    # Rotation of a ball. Over 10000 steps SpectralBDF(4) was stable up to dt L = 0.6 and
+    # SpectralETDRK4K up to 3.2, for all three κ.
+    L, p = 12, plan(BallDomain(12))
+    ∂φ = derivative_symbols(p).∂φ
+    start = synthesize(p, analyze(p, reshape(sin.(1:prod(gridsize(p))), gridsize(p))))
+    rotate!(dU, U, ctx, _, _) = (dU[1] .= .-synthesize(p, ∂φ .* ctx.a[1]))
+    for κ in (1e-2, 1e-3, 1e-4)
+        problem = SpectralProblem(p, 1; symbol = (λ, _, _) -> (κ .* λ,), nonlinear! = rotate!)
+        growth(alg, c) = maximum(abs, solve(problem, (start,), (0.0, 2000c / L); dt = c / L, alg).u[end][1]) / maximum(abs, start)
+        @test growth(SpectralBDF(4), 0.55) < 1
+        @test growth(SpectralETDRK4K(), 3.0) < 1
+        @test !(growth(SpectralBDF(4), 0.8) < 1)
+        @test !(growth(SpectralETDRK4K(), 4.0) < 1)
     end
 end
 
