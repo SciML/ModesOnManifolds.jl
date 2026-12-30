@@ -1,0 +1,8 @@
+Manifest.toml
+*.jld2
+bench/results/
+docs/progress/internal.json
+docs/marketing/
+hybrid/
+docs/figures/hybrid_module.png
+docs/progress/
