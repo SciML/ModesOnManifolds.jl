@@ -423,6 +423,7 @@ struct AnnulusPlan{T, A3, A2, V} <: AbstractSpectralPlan
     extrapolation::A2     # (2, nr): values on the walls of a polynomial given on the grid
     modes::Vector{CylinderModes}
     wall_grid::A2         # (2, nθ) scratch
+    wall_spectrum::A2     # (2, 2(M+1)) scratch
 end
 
 coordinates(::AnnulusDomain) = (r = :radial, θ = :periodic)
@@ -479,7 +480,7 @@ function plan(d::AnnulusDomain, ::Type{ArrayType} = Array, ::Type{T} = Float64) 
         d, move(values), move(adjoint), move(vcat(synthesis...)), move(analysis), move(wall_load), move(wall_lift),
         move(eigenvalues), move(reshape(r, :, 1)), move(reshape(θ, 1, :)), move(weight .* fill(2π / nθ, 1, nθ)), move(r),
         move(derivatives), move(permutedims(derivatives .* weight, (2, 1, 3))), move(trace), move(wall_dlift), move(extrapolation), modes,
-        move(zeros(2, nθ)),
+        move(zeros(2, nθ)), move(zeros(2, 2(M + 1))),
     )
 end
 
@@ -534,17 +535,25 @@ function divergence(p::AnnulusPlan, (vr, vθ)::NTuple{2, AbstractArray}; noflux:
     return out
 end
 
-# Fourier coefficients (2, M+1) of the data on both circles.
-function _annulus_wall_coefficients(p, walls)
+# Fourier coefficients of the data on both circles, real and imaginary parts, in `p.wall_spectrum`.
+function _annulus_wall_spectrum!(p, walls)
     fill!(p.wall_grid, 0)
     _foreach_wall(walls) do face, g
         _check_face_data(p, face, g)
-        view(p.wall_grid, _annulus_face(face):_annulus_face(face), :) .= g isa Number ? g : reshape(g, 1, :)
+        view(p.wall_grid, _annulus_face(face):_annulus_face(face), :) .= g isa Number ? g : transpose(g)
     end
-    c, K = p.wall_grid * p.analysis, p.domain.M + 1
+    return mul!(p.wall_spectrum, p.wall_grid, p.analysis)
+end
+function _annulus_wall_coefficients(p, walls)
+    c, K = _annulus_wall_spectrum!(p, walls), p.domain.M + 1
     return complex.(view(c, :, 1:K), view(c, :, (K + 1):(2K)))
 end
-_add_wall_loads!(b, p::AnnulusPlan, walls) = (b .+= _annulus_radial_apply(p.wall_load, _annulus_wall_coefficients(p, walls)))
+function _add_wall_loads!(b, p::AnnulusPlan, walls)
+    c, K, load = _annulus_wall_spectrum!(p, walls), p.domain.M + 1, p.wall_load
+    b .+= view(load, :, 1, :) .* complex.(view(c, 1:1, 1:K), view(c, 1:1, (K + 1):(2K))) .+
+        view(load, :, 2, :) .* complex.(view(c, 2:2, 1:K), view(c, 2:2, (K + 1):(2K)))
+    return b
+end
 _wall_lift!(w, p::AnnulusPlan, walls) = (w .= _annulus_angular(p, _annulus_radial_apply(p.wall_lift, _annulus_wall_coefficients(p, walls))))
 function _wall_lift_gradient!((vr, vθ), p::AnnulusPlan, walls)
     g = _annulus_wall_coefficients(p, walls)

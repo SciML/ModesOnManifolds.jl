@@ -333,7 +333,9 @@ function _ring_apply!(out::Matrix, tables::Array, in::Matrix, threaded::Bool; ad
             kernel!(out, tables, in, k)
         end
     else
-        foreach(k -> kernel!(out, tables, in, k), axes(tables, 3))
+        for k in axes(tables, 3)
+            kernel!(out, tables, in, k)
+        end
     end
     return out
 end
@@ -415,8 +417,8 @@ end
 # Coefficients of both parts from their `modal` buffers.
 function _ring_unpack!(a, p)
     for part in p.parts
-        modal = reshape(part.modal, size(part.modal, 1), 2, :)
-        view(a, part.range, :) .= complex.(view(modal, :, 1, :), view(modal, :, 2, :))
+        columns = size(part.modal, 2)
+        view(a, part.range, :) .= complex.(view(part.modal, :, 1:2:columns), view(part.modal, :, 2:2:columns))
     end
     return a
 end

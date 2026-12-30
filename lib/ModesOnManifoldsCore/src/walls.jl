@@ -133,11 +133,10 @@ function _face_data!(buffer, p, face, g)
     return g isa Number ? fill!(buffer, g) : copyto!(buffer, g)
 end
 
-# f(face, g) for the faces with data. A recursion, so that mixed types of data are no problem.
-_foreach_wall(f::F, ::NamedTuple{()}) where {F} = nothing
+# f(face, g) for the faces with data. A `map` over tuples, so that mixed types of data are inferred.
 function _foreach_wall(f::F, walls::NamedTuple) where {F}
-    first(walls) === nothing || f(first(keys(walls)), first(walls))
-    return _foreach_wall(f, Base.tail(walls))
+    map((face, g) -> (g === nothing || f(face, g); nothing), keys(walls), values(walls))
+    return nothing
 end
 
 """

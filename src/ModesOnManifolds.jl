@@ -1,6 +1,6 @@
 """
-Symbolic front end of ModesOnManifoldsCore: a ModelingToolkit `PDESystem` on a closed
-domain becomes a `SpectralProblem`. See the README.
+Symbolic front end of ModesOnManifoldsCore: a ModelingToolkit `PDESystem` on a
+torus, sphere, curved surface or solid becomes a `SpectralProblem`. See the README.
 """
 module ModesOnManifolds
 

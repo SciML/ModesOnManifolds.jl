@@ -328,6 +328,7 @@ function _cylinder_wall_tables(d, disc, slab, backend)
         radial = backend(radial), dradial = backend(dradial), axial_map = backend(P * projection), daxial_map = backend(dP * projection ./ height),
         radial_map = backend(radial_map), dradial_map = backend(dradial_map),
         axial = backend(P * slab.lift), daxial = backend(dP * slab.lift ./ height), side = scratch(nz), ends = scratch(nr),
+        side_modal = backend(zeros(length(slab.λ), K)), end_modal = backend(zeros(n, 2)),
     )
 end
 
@@ -501,15 +502,22 @@ end
 
 function _add_wall_load!(b, p::CylinderPlan, face, g)
     (; data) = _cylinder_wall_data!(p, face, g)
-    _, nj, orders = coeffsize(p)
+    (; side_modal, end_modal, side_load) = p.walls
+    orders = coeffsize(p)[3]
     if face === :side
-        G = reshape(transpose(p.axial_adjoint) * data, 1, nj, orders, 2)
-        b .+= p.walls.side_load .* complex.(view(G, :, :, :, 1), view(G, :, :, :, 2))
+        mul!(side_modal, transpose(p.axial_adjoint), data)
+        for i in 1:orders
+            view(b, :, :, i) .+= view(side_load, :, :, i) .*
+                complex.(transpose(view(side_modal, :, i)), transpose(view(side_modal, :, orders + i)))
+        end
     else
         load = face === :base ? p.walls.base_load : p.walls.top_load
+        re, im_ = view(end_modal, :, 1:1), view(end_modal, :, 2:2)
         for i in 1:orders
             adjoint = view(p.radial_adjoint, :, :, i)
-            view(b, :, :, i) .+= complex.(adjoint * view(data, :, i:i), adjoint * view(data, :, (orders + i):(orders + i))) .* load
+            mul!(re, adjoint, view(data, :, i:i))
+            mul!(im_, adjoint, view(data, :, (orders + i):(orders + i)))
+            view(b, :, :, i) .+= complex.(re, im_) .* load
         end
     end
     return b

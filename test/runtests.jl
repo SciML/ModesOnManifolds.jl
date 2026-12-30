@@ -839,7 +839,7 @@ end
 include("walls.jl")
 
 @testset "README examples" begin
-    readme = read(joinpath(@__DIR__, "..", "docs", "SYMBOLIC.md"), String)
+    readme = read(joinpath(@__DIR__, "..", "README.md"), String)
     function run_example(containing)
         code = only(m[1] for m in eachmatch(r"```julia\n(.*?)```"s, readme) if occursin(containing, m[1]))
         m = Module()

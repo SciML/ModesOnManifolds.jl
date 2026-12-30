@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.package.name }} - Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.12']
+        package:
+          - {name: ModesOnManifolds, project: '.'}
+          - {name: ModesOnManifoldsCore, project: 'lib/ModesOnManifoldsCore'}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+        with:
+          project: ${{ matrix.package.project }}
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          project: ${{ matrix.package.project }}
+        env:
+          JULIA_NUM_THREADS: 4
+          OPENBLAS_NUM_THREADS: 1

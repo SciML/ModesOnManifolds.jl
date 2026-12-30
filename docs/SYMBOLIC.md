@@ -1,4 +1,6 @@
-# ModesOnManifolds
+# The symbolic interface
+
+The [README](../README.md) has two complete examples: Gray–Scott on a sphere, and a heated rod.
 
 Write a PDE on a sphere, torus or curved surface, or in a ball, cylinder, ring or annulus, as a
 [ModelingToolkit](https://docs.sciml.ai/ModelingToolkit/stable/) `PDESystem`, `discretize` it,
@@ -13,30 +15,7 @@ exactly.
 FFTs are done by [FFTL](https://github.com/tknopp/FFTL.jl). To use FFTW instead, load
 it yourself and pass `plan_kwargs = (; fft = FFTW)` to `SpectralDiscretization`.
 
-`using ModelingToolkitBase` in place of `ModelingToolkit` below is enough.
-
-Gray–Scott on a sphere:
-
-```julia
-using ModesOnManifolds, ModelingToolkit, DomainSets
-using ModelingToolkit: t_nounits as t, D_nounits as Dt
-@parameters Du Dv F k
-@variables x y z u(..) v(..)
-U, V = u(t, x, y, z), v(t, x, y, z)
-spot = exp(-20 * ((x - 1)^2 + y^2 + z^2))
-
-Ω = RoundSphere()
-eqs = [Dt(U) ~ Du * Δ(U) - U * V^2 + F * (1 - U),
-       Dt(V) ~ Dv * Δ(V) + U * V^2 - (F + k) * V]
-ics = [u(0, x, y, z) ~ 1 - spot / 2, v(0, x, y, z) ~ spot / 4]
-@named gs = PDESystem(eqs, ics, [(x, y, z) ∈ Ω, t ∈ Interval(0.0, 2000.0)], [t, x, y, z], [U, V],
-    [Du => 4e-4, Dv => 2e-4, F => 0.035, k => 0.06])
-
-prob = discretize(gs, SpectralDiscretization(Ω, t; L = 63))
-sol = solve(prob, SpectralETDRK4(); dt = 1.0, saveat = 100.0)
-sol.retcode, sol.t, sol[v(t, x, y, z)]            # times are the first axis
-sol(2000.0, 0.0, 0.0, 1.0; dv = v(t, x, y, z))    # v at the north pole
-```
+`using ModelingToolkitBase` in place of `ModelingToolkit` is enough.
 
 ## Domains and coordinates
 
@@ -48,7 +27,6 @@ sol(2000.0, 0.0, 0.0, 1.0; dv = v(t, x, y, z))    # v at the north pole
 | `RoundSphere(n)` | `(θ1, ..., θ_{n-1}, φ)` | `Δ`, `∇`, `div`, any order of `∂φ`, single first `∂θj` |
 | `RoundSphere(n)` | `(x1, ..., x_{n+1})`, with `x_{n+1} = cos θ1` | `Δ`, `∇`, `div` |
 | `CurvedSurface(plan -> (X, Y, Z); model)` | `(θ, φ)` / `(x, y)` of the model, or ambient `(x, y, z)` | as the model, with `Δ`, `∇`, `div` of the surface metric |
-
 | `SolidBall()` | `(θ, φ, r)` or `(x, y, z)` | see [Walls](#walls) |
 | `SolidBall(d)` | `(θ1, ..., θ_{d-2}, φ, r)` or `(x1, ..., xd)` | |
 | `SolidCylinder(radius, height; periodic)` | `(r, z, θ)` or `(x, y, z)` | |
@@ -66,34 +44,12 @@ grid is enlarged for dealiasing). With walls it is `L` and optionally `degree` f
 ## Walls
 
 Every unknown needs one condition on every face, linear in the unknown and its normal derivative.
-Write them on the ends of the coordinates, as with MethodOfLines, or on named faces. This is a rod
-with a heated base, a side that loses heat to air at temperature `Ta`, and an insulated top:
-
-```julia
-using ModesOnManifolds, ModelingToolkit, DomainSets
-using ModelingToolkit: t_nounits as t, D_nounits as Dt
-@parameters κ Ta A
-@variables r z θ u(..)
-U, Dr, Dz = u(t, r, z, θ), Differential(r), Differential(z)
-
-Ω = SolidCylinder(0.5, 2.0)
-bcs = [u(0, r, z, θ) ~ 0,
-       u(t, r, 0, θ) ~ A * (1 - cos(3t)),                        # a value that moves
-       Dr(u(t, 0.5, z, θ)) + 2 * u(t, 0.5, z, θ) ~ 2 * Ta,
-       Dz(u(t, r, 2, θ)) ~ 0]
-@named rod = PDESystem([Dt(U) ~ κ * Δ(U)], bcs, [(r, z, θ) ∈ Ω, t ∈ Interval(0.0, 1.0)],
-    [t, r, z, θ], [U], [κ => 0.2, Ta => 0.1, A => 1.0])
-
-prob = discretize(rod, SpectralDiscretization(Ω, t; M = 2, N = 16, J = 32))
-sol = solve(prob; dt = 0.01, saveat = 0.1)
-sol(1.0, 0.0, [0.0, 0.5, 1.0], 0.0; dv = U)       # on the axis, the base included
-warmer = solve(remake(prob; p = [Ta => 0.3]); dt = 0.01)
-```
-
-With named faces the same conditions are `u(t, base) ~ ...`, `NormalDerivative(side)(u(t, side)) +
-2 * u(t, side) ~ 2 * Ta` and `NormalDerivative(top)(u(t, top)) ~ 0`, where `side =
-boundarypiece(Ω, :side)`. The normal points out of the domain, so on `:base` and `:inner` it is
-opposite to the coordinate. Cartesian coordinates need this form.
+Write them on the ends of the coordinates, as with MethodOfLines and in the README's rod, or on named
+faces. The rod's conditions are then `u(t, base) ~ A * (1 - cos(3t))`,
+`NormalDerivative(side)(u(t, side)) + 2 * u(t, side) ~ 2 * Ta` and
+`NormalDerivative(top)(u(t, top)) ~ 0`, where `side = boundarypiece(Ω, :side)` and so on. The normal
+points out of the domain, so on `:base` and `:inner` it is opposite to the coordinate. Cartesian
+coordinates need this form.
 
 | domain | faces |
 |---|---|
@@ -175,10 +131,10 @@ coordinates. With `(x, y, z)` on a sphere or surface, `sol[x]` is an array of no
 and calls broadcast over their arguments; on a `CurvedSurface` the points are then given by the
 two model coordinates. On a non-rectangular torus `sol[x]` is also an array over the grid.
 
-A triangle mesh of genus 0 goes through the same callback (CPU arrays):
+A triangle mesh of genus 0 goes through the same callback, from a file or as `(; vertices, triangles)`:
 
 ```julia
-Ω = CurvedSurface(p -> (m = sphere_map(p, vertices, triangles; bandlimit = 24); (m.X, m.Y, m.Z)))
+Ω = CurvedSurface(mesh_embedding("part.stl"))
 ```
 
 ## Timing a solve

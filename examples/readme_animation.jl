@@ -6,7 +6,7 @@ using ModesOnManifoldsCore, CairoMakie, LinearAlgebra, Printf
 
 include(joinpath(@__DIR__, "..", "bench", "meshes.jl"))
 
-# --- simulation (quoted in README.md) ---
+# --- simulation (quoted in docs/ARRAYS.md) ---
 function simulate(mesh, times; L = 96)
     p = plan(SphereDomain(L; oversample = 2))
     m = sphere_map(p, mesh.vertices, mesh.triangles; bandlimit = 48)   # mesh -> sphere

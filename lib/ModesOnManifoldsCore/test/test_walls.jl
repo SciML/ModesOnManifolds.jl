@@ -260,14 +260,15 @@ function reaction_stepper(p, g)
     return ETDStepper(problem, 0.01; alg = SpectralETDRK4K()), MM.new_state(p, 1)
 end
 
-# Bytes per call, about 1.4 times the largest of the three kinds of wall as measured.
+# Bytes per call, about 1.4 times the largest of the three kinds of wall as measured. The load, needed
+# several times per step, allocates only on the 4-ball, in `analyze!` of the 3-sphere.
 const BYTES = Dict(
     "ball" => (load = 0, lift = 9_000, gradient = 85_000, step = 85_000),
     "4-ball" => (load = 10_000, lift = 27_000, gradient = 90_000, step = 250_000),
-    "cylinder" => (load = 12_000, lift = 4_000, gradient = 11_000, step = 60_000),
-    "periodic cylinder" => (load = 4_000, lift = 2_000, gradient = 4_000, step = 20_000),
-    "solid torus" => (load = 300, lift = 13_000, gradient = 36_000, step = 56_000),
-    "annulus" => (load = 16_000, lift = 33_000, gradient = 70_000, step = 780_000),
+    "cylinder" => (load = 0, lift = 2_200, gradient = 6_600, step = 8_000),
+    "periodic cylinder" => (load = 0, lift = 1_800, gradient = 3_800, step = 5_400),
+    "solid torus" => (load = 0, lift = 13_000, gradient = 35_000, step = 53_000),
+    "annulus" => (load = 0, lift = 32_000, gradient = 66_000, step = 720_000),
 )
 
 @testset "allocations, $name" for (name, d0) in walled(false)
