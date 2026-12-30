@@ -130,6 +130,12 @@ derivative_symbols(p::HyperspherePlan) = (; ∂φ = p.dφ)
 nodes(p::HyperspherePlan) = p.coordinates
 quadrature_weights(p::HyperspherePlan) = p.quadrature
 
+_hyper_names(n) = (ntuple(j -> Symbol(:θ, j), n - 1)..., :φ)
+_hyper_scale(j) = (q...) -> prod(i -> sin(q[i]), 1:(j - 1); init = 1)      # sin θ1 ... sin θ_{j-1}
+coordinates(::HypersphereDomain{n}) where {n} = NamedTuple{_hyper_names(n)}(ntuple(j -> j < n ? :polar : :periodic, n))
+frame(::HypersphereDomain{n}) where {n} = NamedTuple{_hyper_names(n)}(ntuple(j -> (j, _hyper_scale(j)), n))
+_to_cartesian(::HypersphereDomain{n}, angles::Vararg{Any, n}) where {n} = _hyper_cartesian(angles, true)
+
 "`cartesian_nodes(p::HyperspherePlan)`: the `n + 1` coordinates `(x_1, ..., x_{n+1})` of the grid points; for `n = 2` they are `(x, y, z)`."
 cartesian_nodes(p::HyperspherePlan) = _hyper_cartesian(nodes(p), true)
 

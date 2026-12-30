@@ -1,135 +1,137 @@
 # Boundary conditions on walled domains
 
-Design only; nothing here is built. It covers the ball, cylinder, annulus, solid torus and
-hyperball of ModesOnManifoldsCore.
+How the symbolic interface treats the ball, hyperball, cylinder, solid torus and annulus. The wall
+functions of ModesOnManifoldsCore do the numerical work: `wall_load`, `wall_lift`, `with_walls`,
+`wall_nodes`, `divergence`.
+
+## Domains
+
+| domain | faces | bind, in this order | or Cartesian | resolution |
+|---|---|---|---|---|
+| `SolidBall()` | `:wall` | `(θ, φ, r)` | `(x, y, z)` | `L`, `degree = L` |
+| `SolidBall(d)`, `d > 3` | `:wall` | `(θ1, ..., φ, r)` | `(x1, ..., xd)` | `L`, `degree = L` |
+| `SolidCylinder(radius, height)` | `:side`, `:base`, `:top` | `(r, z, θ)` | `(x, y, z)` | `M`, `N`, `J` |
+| `SolidCylinder(...; periodic = true)` | `:side` | `(r, z, θ)` | `(x, y, z)` | `M`, `N`, `J` |
+| `SolidTorus(major_radius, radius)` | `:side` | `(r, θ, φ)` | `(x, y, z)` | `N`, `K` |
+| `Annulus(r1, r2)` | `:inner`, `:outer` | `(r, θ)` | `(x, y)` | `M`, `N` |
+
+`SolidBall`, not `Ball`: DomainSets exports `Ball`, and every user loads DomainSets.
+
+Both kinds of coordinates have the same number of entries, so the count cannot tell them apart, and
+`(r, θ, φ)` for `(θ, φ, r)` would give a wrong answer without any error. The variables are therefore
+recognised by name, and anything else is an error that lists the two accepted tuples. For other names
+say which is meant: `SolidBall(coordinates = :polar)` or `:cartesian`.
 
 ## Writing the conditions
 
-PDEBase 0.1.55 already has the vocabulary, and its `parse_bcs` for an `AbstractMeshDiscretization`
-(which `SpectralDiscretization` is) accepts nothing else: `boundarypieces(Ω)`, traces `u(t, Γ)` and
-`NormalDerivative(Γ)`. Each walled domain declares its pieces.
+Two spellings, which may be mixed. On named faces, in PDEBase's vocabulary:
 
 ```julia
 Ω = Annulus(1.0, 2.0)
-Γi, Γo = boundarypieces(Ω)                              # :inner, :outer
+Γi, Γo = boundarypieces(Ω)
 ∂n = NormalDerivative(Γo)
-bcs = [u(t, Γi) ~ 1,                                    # essential
-       ∂n(u(t, Γo)) + 3u(t, Γo) ~ g(t) * sin(θ),        # Robin
-       u(0, r, θ) ~ 0]
+bcs = [u(0, r, θ) ~ 0,
+       u(t, Γi) ~ 1,
+       ∂n(u(t, Γo)) + 3u(t, Γo) ~ a * cos(t) * sin(θ)]
 ```
 
-`∂n` is the outward normal derivative. A condition must be linear in `u` and `∂n u` on one piece,
-of the form `α ∂n u + β u = data`, with `α`, `β` constants. It is normalised to `∂n u + h u = g`
-(`α ≠ 0`) or `u = g` (`h = Inf`). `h < 0` is rejected. Every unknown needs exactly one condition on
-every piece; there is no implicit "insulated" default.
+On the ends of a coordinate, as in MethodOfLines:
 
-| domain | pieces | bind | resolution | arguments that receive the wall |
-|---|---|---|---|---|
-| `Ball()` | `:wall` | `(θ, φ, r)` or `(x, y, z)` | `L`, `degree` | `BallDomain(boundary = :dirichlet, :neumann or h)` |
-| `Ball(d)`, `d > 3` | `:wall` | `(θ1, ..., φ, r)` or Cartesian | `L`, `degree` | `HyperballDomain(boundary = ...)` |
-| `Annulus(r1, r2)` | `:inner`, `:outer` | `(r, θ)` or `(x, y)` | `M`, `N` | `h_inner`, `h_outer` |
-| `Cylinder(radius, height)` | `:side`, `:base`, `:top` | `(r, z, θ)` or `(x, y, z)` | `M`, `N`, `J` | `h_side`, `h_base`, `h_top` with `k_r = k_z = heat_capacity = 1` |
-| `SolidTorus(major_radius, radius)` | `:wall` | `(r, θ, φ)` or `(x, y, z)` | `N`, `K` | `h_side` with `k_r = k_φ = heat_capacity = 1` |
+```julia
+bcs = [u(0, r, θ) ~ 0,
+       u(t, 1.0, θ) ~ 1,
+       Dr(u(t, 2.0, θ)) + 3u(t, 2.0, θ) ~ a * cos(t) * sin(θ)]
+```
 
-A periodic cylinder has only `:side`.
+The second form is rewritten to the first in `PDEBase.lower_boundaries`. A derivative along the
+coordinate becomes `±NormalDerivative`, with the minus sign on `:inner` and `:base`. The normal always
+points out of the domain. In Cartesian coordinates only the first form exists.
 
-## The condition is part of the basis
+Each condition is brought to `α ∂n u + β u = data`, linear in the two traces of one unknown on one
+face, and then to the core's convention:
 
-`h` (and whether it is `Inf`) fixes the modes, so it has two consequences.
-
-- All unknowns of one system share the kind and `h` on each piece, because a `SpectralProblem` has
-  one plan. Their data may differ. Different kinds are rejected until the core can hold one plan
-  per field.
-- `h` is compiled in. A parameter used in `h` is not live, and `remake` of it is rejected. A
-  time- or space-dependent `h` is rejected.
-
-The data `g` can be live: numbers, parameters, `t`, and coordinates on the wall.
-
-Core conventions differ and the frontend translates them:
-
-| domain | core condition | core data for `∂n u + h u = g` |
+| | `h` | datum `g` |
 |---|---|---|
-| ball, hyperball | `∂u/∂r + αu = g` | `g` |
-| annulus | `∂u/∂n + h u = g` | `g` |
-| cylinder | `k ∂T/∂n + h (T - g*) = 0` | `g* = g / h` for `h > 0` finite, `g* = g` for `h = Inf` |
-| solid torus | `k ∂T/∂n + h (T - g*) = q` | as cylinder; for `h = 0`, `q = k g` |
+| `α ≠ 0` | `β / α` | `data / α` |
+| `α = 0` | `Inf` | `data / β` |
 
-The cylinder and solid torus are built with unit `k` and heat capacity, so that their operator is
-`Δ` and the equation's own coefficient multiplies it, as on every other domain. Anisotropy
-(`k_r ≠ k_z`) is out of scope: the equation would have to say which part of `Δ` it scales.
+`h` fixes the modes. It must be a number `≥ 0` at the parameter values given, and a parameter in it is
+compiled in, as an exponent is: `remake` rejects it. The datum may contain `t`, live parameters and the
+coordinates, which are evaluated on the face, and `remake` changes it without compiling.
 
-## Nonhomogeneous data
+Errors, all at `discretize`:
 
-The equation must contain the unknown's Laplacian as `κ Δ(u)` with constant `κ` (matrix `κ_ij` for
-coupled fields). Data enter in one of two ways.
+- a face without a condition for some unknown (there is no silent "insulated"), or with two;
+- unknowns with different `h` on one face: they share one set of modes;
+- a condition not linear in the traces, with traces of two unknowns, or with `α` or `β` depending on
+  `t` or position;
+- `h < 0`; a tangential or time derivative of a trace;
+- data containing an unknown.
 
-**Natural and Robin walls: a wall source.** `∂t u = κ Δ u + κ s(g) + N(u)`, with `s(g)` the grid
-field from `wall_source` (on the annulus and for `h` finite on the others, the same weak load
-`∮ g φ`). It is added to the pointwise part; `g(t)` costs nothing extra. In a steady problem it is
-passed to `solve_poisson`.
+## Equations with data
 
-**Essential walls: a lift.** `u = v + w`, the state is `v`, reactions see `v + w`, and `sol[...]`
-and `sol(t, x...)` must add `w` back. The initial state is `u0 - w(0)`.
+`u = synthesize(a) + wall_lift(g)`, where the lift is orthogonal to the modes, so
 
-- Cylinder, solid torus, annulus (which has the tables but no public `wall_lift`): the lift
-  `w(g)` is L²-orthogonal to all modes, so `∂t w`
-  drops out and time-dependent `g` needs no derivative. `wall_load` gives the forcing on `v`.
-- Ball, hyperball: `w = harmonic_extension(g)`. `Δw = 0`, but every other linear term
-  (`a u`, couplings, `∂φ`) also acts on `w` and adds forcing on `v`, as `shift` does in
-  `solve_poisson`. For `g(t)` the forcing also gets `-∂t w = -harmonic_extension(∂t g)` (second
-  order in time: `-∂tt w`), with the derivatives from Symbolics. Reject data that Symbolics cannot
-  differentiate.
+    ∂t a = κ (λ a + wall_load(g(t))) + analyze(N(u, t)).
 
-## Which operators may apply to which expressions
+`∂t g` never appears. Coefficient matrices `κ` are allowed; `a u`, couplings `a v` and `∂φ u` do not see
+the lift. The initial state is the projection of `u0`. For an equation of second order in time the
+velocity `v = ∂t u` has the datum `∂t g`, by Symbolics, which only its own lift needs.
 
-The exact multiplier `-λ` is the Laplacian *with the homogeneous wall condition*. `Δ(f)` through it
-is right only if `f` satisfies that condition; otherwise the result is wrong near the wall and does
-not converge with resolution. So the compiler proves it or rejects the term. On a piece with:
+## Which terms are exact
 
-| wall | `Δ(f)` accepted when `f` is |
+The modal Laplacian is that of functions meeting the homogeneous condition. Applied to anything else it is
+wrong near the wall and does not converge spectrally. So it is used for `κ Δ(u)` with constant `κ` only, and
+all other second-order terms go through the weak divergence,
+
+    <div F, φ> = -∫ F ⋅ ∇φ + ∮ (F ⋅ n) φ,
+
+which needs nothing of `F` at the wall.
+
+| term | treatment |
 |---|---|
-| essential, any data | a constant-coefficient linear combination of unknowns (their lifts are handled above) |
-| essential, all data zero | also a product with a factor accepted here, and `F(u...)` recognised as `F(0, ...) = 0` (positive integer powers, `sin`, `tanh`) |
-| natural `h = 0`, data zero | any smooth `F(u1, ..., un)` with no coordinates in it, since `∂n F = Σ F_i ∂n u_i = 0` |
-| Robin, or nonzero natural data | a constant-coefficient linear combination of unknowns |
+| `κ Δ(u)`, `a u`, couplings, `∂φ u` along a symmetry | exact |
+| `div(k ∇f)`, any `k` | constant part of `k` with linear `f` exact, the rest weak with `F = k ∇f` |
+| `Δ(f(u, v))` | `div(∇f)`, weak |
+| `k Δ(f)`, `k` not constant | `div(k ∇f) - ∇k ⋅ ∇f` |
+| `∇f ⋅ ∇g`, first derivatives | pointwise |
 
-A term must pass on every piece. Also rejected:
+`∇f` is always `Σ ∂f/∂u_i ∇u_i` plus the explicit part from the coordinates, with `∇u_i` from the modes
+and the lift. A nonlinear expression is never projected and then differentiated. In polar coordinates
+`∂u/∂q = scale(q...) (∇u)_component` with the core's `frame`.
 
-- `Δ(Δ(u))` unless a second condition puts `Δu` on the same wall: same kind and `h` as `u`, zero
-  data. Then the multiplier `λ²` is exact. For natural walls that is `∂n u = ∂n Δu = 0`
-  (Cahn–Hilliard with no flux), for essential ones `u = Δu = 0`. The same second condition is what
-  lets `Δ(u³ - u - γΔu)` pass on a natural wall. Any other second condition needs a basis the core
-  does not have.
+Rejected: a Laplacian inside a nonlinear function, `Δ(Δ(u))` (it needs a second condition on the wall),
+second derivatives in a coordinate that is not a symmetry (write them with `Δ` or `div`), derivatives
+with respect to Cartesian coordinates.
 
-A constant added inside `Δ` is dropped before the check, as `Δ(u + 1) = Δ(u)`.
+With non-zero data also `∂φ Δ(u)`, and inside pointwise terms `∂φ` of order two and up of a field with a
+fixed value: the modes alone do not give them.
 
-On the ball and hyperball, `divergence(gradient(u); noflux = false)` keeps the wall flux, so
-`div(∇(f))` can be a pointwise fallback where `Δ(f)` is rejected.
+## Time stepping
 
-Pointwise terms outside an operator (`u^3`, `x*u`, `sin(t)`) need no check: projecting them on the
-modes is the Galerkin method. First derivatives of composite expressions are expanded by the chain
-rule to derivatives of unknowns, which are evaluated from their own expansions, so nothing that
-violates the condition is ever projected first. `div(k(x) ∇u)` expands as it does now, to
-`k Δu + ∇k ⋅ ∇u`.
+`solve(prob)` uses `SpectralETDRK4K` on walled domains, `SpectralETDRK4` elsewhere: with moving data the
+Cox–Matthews scheme loses an order or more. Weak terms are explicit, so `dt` is limited by them.
+If such a solution becomes infinite, a warning names this cause. Measured orders are in `SYMBOLIC.md`.
 
-## What the core has to add first
+## Tests
 
-| gap | effect |
+Every walled domain, with every wall kind it allows.
+
+| test | exact solution |
 |---|---|
-| annulus has no `wall_load` or `wall_source` and no `annulus_problem`, only `solve_poisson` | time-dependent annulus problems with data cannot be built |
-| cylinder has no flux datum; at `h = 0` its load is zero for any `g` | nonhomogeneous Neumann cannot be expressed on a cylinder (the solid torus has `flux`) |
-| one plan per `SpectralProblem` | all unknowns share the wall kind |
-| derivative support differs per walled plan (`gradient` on ball, hyperball, cylinder, solid torus; only `∂θ` symbol on the annulus) | first derivatives have to be listed per domain |
+| homogeneous heat | one mode: `sin(πr)/r` in the ball, `J0(kr) cos(πz)` in the cylinder, and so on; `u = const` for insulated walls, where the mean is conserved |
+| both spellings, both coordinate systems | same `h`, same solution |
+| steady, flux, Robin and fixed data | a harmonic polynomial, e.g. `x² - y²`, and a smooth non-harmonic field with a source |
+| moving data on every face | `e^{-κk²t} cos(k x)`, a heat solution in space |
+| reaction with moving data | `cos(3t) W(x)`, with its source; order in time |
+| weak terms | `div((2 + r²) ∇u)`, `Δ(u²)` and `∇u ⋅ ∇u` for a known `u` with data on the wall, by a source |
+| order 2 in time | a standing wave between fixed walls; a driven wall |
+| `remake` | live data change without recompilation; `h` is rejected |
+| evaluation | `sol(t, x...)` at random points and on the wall |
+| convergence of weak terms | against plain `Δ(u)`, for each kind of data, in space and time |
+| `JLArray` | same result as `Array` on every domain family |
+| errors | each line of the lists above |
 
-## Suggested order
+## Not in this version
 
-1. Steady problems with data on all five (`solve_poisson` covers them).
-2. Homogeneous time-dependent problems, with the rejection table.
-3. Natural and Robin data, then essential data with `wall_lift`, then with `harmonic_extension`.
-
-## To check before building
-
-- How to write a condition on `Δ(u)` as a PDEBase trace.
-- PDEBase's `classify_condition` accepts a trace of a piece of a non-box domain, and free spatial
-  coordinates on the right-hand side (`u(t, Γ) ~ sin(θ)`).
-- `MappedBall` has its own problem constructor and iterative solver and is not covered here.
+One set of modes for all unknowns. A periodic cylinder's `∂z` is explicit. No `Δ²`.

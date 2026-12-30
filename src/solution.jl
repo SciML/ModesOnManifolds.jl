@@ -7,11 +7,12 @@ const SpectralTimeSolution{T,N,S} = SciMLBase.PDETimeSeriesSolution{T,N,S,<:Spec
 const SpectralSteadySolution{T,N,S} = SciMLBase.PDENoTimeSolution{T,N,S,<:SpectralMetadata}
 const SpectralSolutions = Union{SpectralTimeSolution,SpectralSteadySolution}
 
-is_grid_coordinates(prob) = length(prob.coordinates) == length(gridsize(prob.plan))
+is_grid_coordinates(prob) = length(prob.coordinates) == length(gridsize(prob.plan)) &&
+    !(prob.domain isa WalledDomain && iscartesian(prob.domain, prob.coordinates))
 
 # The nodes along one coordinate: a vector where the grid is a tensor grid.
 function axis(prob, j)
-    a = Array(coordinate_arrays(prob.plan, prob.domain, prob.surface, length(prob.coordinates))[j])
+    a = Array(coordinate_arrays(prob.plan, prob.domain, prob.surface, prob.coordinates)[j])
     is_grid_coordinates(prob) || return a
     full = zeros(eltype(a), gridsize(prob.plan)) .+ a
     line = full[ntuple(k -> k == j ? Colon() : 1, ndims(full))...]
@@ -40,7 +41,10 @@ dependent_variables(prob) = Num[Num(u) for u in prob.names if !(operation(u) isa
 function SciMLBase.PDETimeSeriesSolution(sol, metadata::SpectralMetadata)
     prob = metadata.problem
     shape = size(prob.u0)
-    grids = [to_grid(prob.plan, reshape(u, shape)) for u in sol.u]
+    grids = map(sol.u, sol.t) do u, t
+        fields = to_grid(prob.plan, reshape(u, shape))
+        ntuple(i -> add_lift!(fields[i], prob.plan, walls_of(prob, i, t)), length(fields))
+    end
     umap = Dict(Num(name) => stack_times([g[i] for g in grids], time_last(prob, name))
         for (i, name) in enumerate(prob.names))
     t = collect(Float64, sol.t)
@@ -141,9 +145,10 @@ function evaluate_solution(sol, args, dv)
         points = map(x -> vec(zeros(shape) .= x), space)
     end
     p = prob.plan
-    at(a) = reshape(Array(evaluate(p, a, points...)), shape)
+    i = findfirst(x -> isequal(x, unwrap(name)), prob.names)
+    at(a, t) = reshape(Array(evaluate_at(prob, a, points, prob.domain, walls_of(prob, i, t))), shape)
     unwrap_scalar(x) = ndims(x) == 0 ? x[] : x
-    steady && return unwrap_scalar(at(analyze(p, field)))
+    steady && return unwrap_scalar(at(analyze(p, field), false))
 
     last_axis = time_last(prob, unwrap(name))
     d = last_axis ? ndims(field) : 1
@@ -151,16 +156,22 @@ function evaluate_solution(sol, args, dv)
     times = args[1] isa Colon ? sol.t : args[1]
     function at_time(t)
         first(sol.t) <= t <= last(sol.t) || fail("t = $t is outside [$(first(sol.t)), $(last(sol.t))]")
-        length(sol.t) == 1 && return at(coefficients(1))
+        length(sol.t) == 1 && return at(coefficients(1), t)
         k = clamp(searchsortedlast(sol.t, t), 1, length(sol.t) - 1)
         θ = (t - sol.t[k]) / (sol.t[k+1] - sol.t[k])
         a = coefficients(k)
         θ == 0 || (a .= (1 - θ) .* a .+ θ .* coefficients(k + 1))
-        return at(a)
+        return at(a, t)
     end
     times isa Number && return unwrap_scalar(at_time(times))
     slices = map(at_time, times)
     return [slices[k][I] for k in eachindex(slices), I in CartesianIndices(shape)]
+end
+
+evaluate_at(prob, a, points, _, _) = evaluate(prob.plan, a, points...)
+function evaluate_at(prob, a, points, Ω::WalledDomain, walls)
+    names = iscartesian(Ω, prob.coordinates) ? cartesian_names(Ω) : polar_names(Ω)
+    return evaluate(prob.plan, a, NamedTuple{names}(points), walls)
 end
 
 collect_slice(field, d, k) = copy(selectdim(field, d, k))

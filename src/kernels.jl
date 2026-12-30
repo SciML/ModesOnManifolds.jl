@@ -58,6 +58,18 @@ function run!(s::Gradient, dU, U, ctx, t, q)
     return nothing
 end
 
+struct WalledGradient{G<:Tuple}    # of a field whose wall value is given
+    dest::G
+    lift::G
+    source::Int
+end
+function run!(s::WalledGradient, dU, U, ctx, t, q)
+    foreach(copyto!, s.dest, gradient(ctx.plan, ctx.a[s.source]))
+    wall_lift_gradient!(s.lift, ctx.plan, ctx.walls[s.source])
+    foreach((v, w) -> v .+= w, s.dest, s.lift)
+    return nothing
+end
+
 struct SurfaceGradient{G<:Tuple,S}
     dest::G
     source::S
@@ -84,6 +96,17 @@ end
 function run!(s::Intermediate, dU, U, ctx, t, q)
     s.kernel(s.grid, U, t, q)
     analyze!(s.spectrum, ctx.plan, s.grid)
+    return nothing
+end
+
+struct WeakDivergence{K<:Tuple,G<:Tuple,D}
+    kernels::K
+    flux::G
+    dest::D
+end
+function run!(s::WeakDivergence, dU, U, ctx, t, q)
+    map((kernel, F) -> kernel(F, U, t, q), s.kernels, s.flux)
+    synthesize!(s.dest, ctx.plan, divergence(ctx.plan, s.flux))
     return nothing
 end
 
@@ -161,6 +184,10 @@ function build_pointwise(c::Compiler, p, domain, outputs, coordinate_arrays)
             dest = grid()
             push!(steps, Multiply(multiplier(p, domain, monomial), spectrum(), dest, source_of(source)))
             dest
+        elseif kind === :divergence
+            step = WeakDivergence(Tuple(map(F -> Kernel(F, symbols), source.components)), ntuple(_ -> grid(), c.dimension), grid())
+            push!(steps, step)
+            step.dest
         elseif kind === :surface_laplacian
             dest = grid()
             push!(steps, SurfaceLaplacian(dest, source_of(source)))
@@ -170,7 +197,8 @@ function build_pointwise(c::Compiler, p, domain, outputs, coordinate_arrays)
             key = (kind, source_of(source))
             dest = get!(gradients, key) do
                 buffers = ntuple(_ -> grid(), n)
-                push!(steps, Step(buffers, key[2]))
+                walled = c.geometry === :walled && isfixed(c.walls, source)
+                push!(steps, walled ? WalledGradient(buffers, map(similar, buffers), source) : Step(buffers, key[2]))
                 buffers
             end
             dest[component]

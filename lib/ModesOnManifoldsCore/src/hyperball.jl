@@ -5,7 +5,7 @@ using KernelAbstractions: @kernel, @index, @Const, get_backend
 
 export HyperballDomain
 
-struct HyperballDomain{d, n} <: AbstractSpectralDomain
+struct HyperballDomain{d, n} <: AbstractBallDomain
     sphere::HypersphereDomain{n}
     degree::Int
     nr::Int
@@ -30,7 +30,7 @@ function HyperballDomain(d::Integer, L::Integer; boundary = :dirichlet, degree::
     return HyperballDomain{Int(d), Int(d) - 1}(HypersphereDomain(d - 1, L; oversample), degree, nr, _robin_coefficient(boundary))
 end
 
-struct HyperballPlan{Mode, T, d, D, S, F, A, C, R, W} <: AbstractBallPlan
+struct HyperballPlan{Mode, T, d, D, S, F, A, C, R, W, G} <: AbstractBallPlan
     domain::D
     shells::S                 # transforms all radii at once
     surface::F                # the same sphere, one field: wall data
@@ -45,7 +45,18 @@ struct HyperballPlan{Mode, T, d, D, S, F, A, C, R, W} <: AbstractBallPlan
     degrees::W                # (L+1, 1, ...): l
     coordinates::NTuple{d, A}
     quadrature::A
+    wall_load::A              # as `wall`, see walls.jl
+    lift::R                   # (L+1, nr, 1): radial part of the lift, no entries for finite α
+    lift_derivatives::R
+    wall_grid::G              # (nθ, ..., nφ) scratch
+    wall_coefficients::C      # (L+1, ..., L+1, 1) scratch
+    wall_dφ::C                # im m, of that size
 end
+
+coordinates(::HyperballDomain{d}) where {d} = NamedTuple{(_hyper_names(d - 1)..., :r)}(ntuple(j -> j == d ? :radial : j == d - 1 ? :periodic : :polar, d))
+frame(::HyperballDomain{d}) where {d} = NamedTuple{(_hyper_names(d - 1)..., :r)}(
+    ntuple(j -> j == d ? (1, _unit_scale) : (j + 1, (q...) -> q[d] * _hyper_scale(j)(q...)), d))
+_to_cartesian(::HyperballDomain{d}, q::Vararg{Any, d}) where {d} = _hyper_cartesian(Base.front(q), q[d])
 
 gridsize(p::HyperballPlan) = (gridsize(p.surface)..., p.domain.nr)
 coeffsize(p::HyperballPlan) = size(p.eigenvalues)
@@ -55,7 +66,7 @@ derivative_symbols(p::HyperballPlan) = (; ∂φ = p.dφ)
 nodes(p::HyperballPlan) = p.coordinates
 quadrature_weights(p::HyperballPlan) = p.quadrature
 "`cartesian_nodes(p::HyperballPlan)`: the `d` coordinates of the grid points."
-cartesian_nodes(p::HyperballPlan) = _hyper_cartesian(Base.front(nodes(p)), nodes(p)[end])
+cartesian_nodes(p::HyperballPlan) = _to_cartesian(p.domain, nodes(p)...)
 
 """
     plan(d::HyperballDomain, ArrayType = Array, T = Float64; threaded, kernels = :auto, fft = FFTL)
@@ -76,6 +87,7 @@ function plan(
     N = degree ÷ 2 + isfinite(α)
     V, dV = zeros(L + 1, nr, N), zeros(L + 1, nr, N)
     radial_eigenvalues = zeros(L + 1, N)
+    walls = _ball_wall_tables(L, nr, N, α)
     for l in 0:L
         eigenvalues, X = _radial_modes(D, l, degree, α)
         P, dP = _radial_polynomials(D, l, degree, r)
@@ -83,6 +95,7 @@ function plan(
         V[l + 1, :, n] = P * X
         dV[l + 1, :, n] = dP * X
         radial_eigenvalues[l + 1, n] = eigenvalues
+        _set_wall_tables!(walls, D, l, α, eigenvalues, X, P, dP)
     end
     used = [n <= _nwall(l, degree) + isfinite(α) for l in 0:L, n in 1:N]
     chain = [issorted(Tuple(I); rev = true) for I in CartesianIndices(coeffsize(surface))]
@@ -102,8 +115,10 @@ function plan(
         backend(leading(V[:, nr, :])), backend(λ), ArrayType(Complex{T}.(dφ)), ArrayType(reshape(T.(0:L), L + 1, ntuple(_ -> 1, D - 2)...)),
         (map(extended, nodes(surface))..., backend(trailing(r))),
         extended(quadrature_weights(surface)) .* backend(trailing(w)),
+        backend(leading(walls.load)), backend(walls.lift), backend(walls.dlift), ArrayType(zeros(T, gridsize(surface))),
+        ArrayType(zeros(Complex{T}, coeffsize(surface)..., 1)), extended(derivative_symbols(surface).∂φ),
     )
-    types = map(i -> typeof(fields[i]), (1, 2, 3, 10, 11, 4, 12))
+    types = map(i -> typeof(fields[i]), (1, 2, 3, 10, 11, 4, 12, 18))
     mode = typeof(surface).parameters[1]
     return HyperballPlan{mode, T, D, types...}(fields...)
 end
@@ -195,16 +210,25 @@ analyze(p::HyperballPlan, u)
 
 "`gradient(p::HyperballPlan, a)`: grid components in the orthonormal frame `(e_r, e_θ1, ..., e_φ)`."
 function gradient(p::HyperballPlan{Mode, T, d}, a) where {Mode, T, d}
-    radial = _hyper_synthesize!(similar(a, T, gridsize(p)), _hyperball_expand!(p, p.derivatives, a))
-    r = nodes(p)[d]
-    angular = ntuple(Val(d - 1)) do j
-        _hyperball_expand!(p, p.values, j == d - 1 ? p.dφ .* a : a)
-        v = _hyper_synthesize!(similar(a, T, gridsize(p)), p.shells, j == d - 1 ? 0 : j)
-        v ./= p.surface.sines[j] .* r
-        return v
-    end
-    return (radial, angular...)
+    return _ball_gradient!(ntuple(_ -> similar(a, T, gridsize(p)), Val(d)), p, p.values, p.derivatives, a, p.dφ)
 end
+
+# The gradient for any table of radial functions, that of the modes or of the lift.
+function _ball_gradient!(v, p::HyperballPlan{Mode, T, d}, table, derivatives, a, dφ) where {Mode, T, d}
+    _hyper_synthesize!(v[1], _hyperball_expand!(p, derivatives, a))
+    r = nodes(p)[d]
+    ntuple(Val(d - 1)) do j
+        _hyperball_expand!(p, table, j == d - 1 ? dφ .* a : a)
+        _hyper_synthesize!(v[j + 1], p.shells, j == d - 1 ? 0 : j)
+        v[j + 1] ./= p.surface.sines[j] .* r
+        return nothing
+    end
+    return v
+end
+
+_wall_lift!(w, p::HyperballPlan, walls) = _hyper_synthesize!(w, _hyperball_expand!(p, p.lift, _wall_coefficients!(p, walls.wall)))
+_wall_lift_gradient!(v, p::HyperballPlan, walls) =
+    _ball_gradient!(v, p, p.lift, p.lift_derivatives, _wall_coefficients!(p, walls.wall), p.wall_dφ)
 
 """
     divergence(p::HyperballPlan, v; noflux = false)
@@ -239,13 +263,9 @@ function _solid_harmonics(p::HyperballPlan{Mode, T, d}, b) where {Mode, T, d}
     return _hyper_synthesize!(similar(b, T, gridsize(p)), p.shells)
 end
 
-"""
-    evaluate(p::HyperballPlan, a, x_1, ..., x_d)
-
-Values of the expansion `a` at points of the closed ball, on the host at `O(points * (L+1)^(d-1) N)`.
-"""
-function evaluate(p::HyperballPlan{Mode, T, d}, a, points::Vararg{AbstractArray, d}) where {Mode, T, d}
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+# Values of the expansion `a` in the radial functions `columns` at points of the closed ball, on the
+# host at `O(points * (L+1)^(d-1) N)`.
+function _evaluate_ball(p::HyperballPlan{Mode, T, d}, columns, a, points::NTuple{d, AbstractArray}) where {Mode, T, d}
     allequal(map(size, points)) || throw(DimensionMismatch("point arrays must have equal size"))
     (; degree, α) = p.domain
     host = map(x -> vec(Float64.(Array(x))), points)
@@ -254,8 +274,8 @@ function evaluate(p::HyperballPlan{Mode, T, d}, a, points::Vararg{AbstractArray,
     flat = reshape(ComplexF64.(Array(a)), nl, :, N)
     R = zeros(nl, N, length(r))
     for l in 0:(nl - 1)
-        eigenvalues, X = _radial_modes(d, l, degree, α)
-        R[l + 1, eachindex(eigenvalues), :] = transpose(_radial_polynomials(d, l, degree, r)[1] * X)
+        X = columns(d, l, degree, α)
+        R[l + 1, axes(X, 2), :] = transpose(_radial_polynomials(d, l, degree, r)[1] * X)
     end
     coefficients(i) = vec(sum(view(R, :, n:n, i) .* view(flat, :, :, n) for n in 1:N))
     values = _hyper_evaluate(p.domain.sphere, coefficients, _hyper_angles(host))

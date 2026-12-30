@@ -1,6 +1,8 @@
 # The SciML solver interface: `solve(prob, alg)` through `init`, `step!` and `solve!`.
 
-const ETDAlgorithm = Union{SpectralETD1,SpectralETDRK4,SpectralETDRK4K}
+const SpectralAlgorithm = Union{SpectralETD1,SpectralETDRK4,SpectralETDRK4K,SpectralBDF}
+
+default_algorithm(prob) = prob.domain isa WalledDomain ? SpectralETDRK4K() : SpectralETDRK4()
 
 """
     SpectralIntegrator <: SciMLBase.DEIntegrator
@@ -29,17 +31,19 @@ Base.show(io::IO, i::SpectralIntegrator) = print(io, "SpectralIntegrator(t = $(i
 Base.show(io::IO, ::MIME"text/plain", i::SpectralIntegrator) = show(io, i)
 
 """
-    init(prob::SpectralPDEProblem, alg = SpectralETDRK4(); dt, saveat = nothing, save_everystep = isempty(saveat))
+    init(prob::SpectralPDEProblem, alg = default_algorithm(prob); dt, saveat = nothing, save_everystep = isempty(saveat), warn_explicit = true)
 
 `saveat` is a spacing or a collection of times. As elsewhere in SciML, every step
-is saved when it is not given.
+is saved when it is not given. `warn_explicit = false` silences the warning that `SpectralBDF` gives
+for explicit second-order terms.
 """
-function SciMLBase.init(prob::SpectralPDEProblem, alg::ETDAlgorithm = SpectralETDRK4(); dt = nothing,
-        saveat = nothing, save_everystep = saveat === nothing || isempty(saveat))
+function SciMLBase.init(prob::SpectralPDEProblem, alg::SpectralAlgorithm = default_algorithm(prob); dt = nothing,
+        saveat = nothing, save_everystep = saveat === nothing || isempty(saveat), warn_explicit = true)
     prob.tspan === nothing && fail("a steady problem has nothing to step: use solve(prob)")
     dt === nothing && fail("$(nameof(typeof(alg))) takes fixed steps: solve(prob, alg; dt = ...)")
     t0, tf = prob.tspan
     tf > t0 && dt > 0 || fail("need tspan[2] > tspan[1] and dt > 0")
+    warn_explicit && alg isa SpectralBDF && has_explicit_diffusion(prob.template.system.compiler) && warn_extrapolated(alg)
     requested = saveat === nothing ? Float64[] :
         saveat isa Number ? collect(Float64, t0:saveat:tf) : collect(Float64, saveat)
     # A `t0:saveat:tf` range can stop just short of `tf`.
@@ -62,7 +66,7 @@ function SciMLBase.step!(i::SpectralIntegrator)
     n = _step_count(a, b, i.dt)
     h = (b - a) / n
     if i.stepper === nothing || !isapprox(h, i.stepper.h; rtol = 100eps(typeof(i.stepper.h)))
-        i.stepper = ETDStepper(i.prob.problem, h; alg = i.alg)
+        i.stepper = _stepper(i.prob.problem, h, i.alg)
     end
     step!(i.stepper, i.u, a + i.substep * h)
     i.substep += 1
@@ -77,11 +81,35 @@ function SciMLBase.step!(i::SpectralIntegrator)
         i.substep = 0
         if !all(isfinite, i.u)
             i.retcode = SciMLBase.ReturnCode.Unstable
+            warn_unstable(i)
         elseif i.interval == length(i.stops)
             i.retcode = SciMLBase.ReturnCode.Success
         end
     end
     return i
+end
+
+# Derivatives of order two and up that are stepped explicitly limit the step.
+function has_explicit_diffusion(c::Compiler)
+    c.geometry === :surface && return true
+    order(m) = 2m[1] + sum(Base.tail(m))
+    return any(((p, _),) -> p.kind in (:divergence, :surface_laplacian) || p.kind === :multiplier && order(p.monomial) >= 2, c.primitives)
+end
+
+# For stiff modes the implicit part is `L u(t + h)` and the explicit one `ε L Σ γ_j u(t - jh)`. The
+# extrapolation weights have Σ|γ_j| = 2^order - 1 and alternating signs, so it is stable for ε below 1/Σ|γ_j|.
+warn_extrapolated(alg) = @warn "this problem has second or higher derivative terms that are stepped explicitly, because " *
+    "their coefficient varies in space or with the unknowns. `SpectralBDF($(alg.order))` is stable only while the varying part " *
+    "is below about 1/$(2^alg.order - 1) of the constant part. Beyond that the result can be wrong with the retcode `Success`: " *
+    "check it by halving dt, or use `SpectralETDRK4K()`. `warn_explicit = false` silences this." maxlog = 1
+
+function warn_unstable(i)
+    has_explicit_diffusion(i.prob.template.system.compiler) || return nothing
+    other = i.alg isa SpectralBDF ? ", or `SpectralETDRK4K()`, which is stable with a larger explicit part" : ""
+    @warn "the solution is not finite at t = $(i.t). The likely cause is the step dt = $(i.dt): the part of a second or " *
+        "higher derivative term that varies in space or with the unknowns is stepped explicitly, which limits dt. " *
+        "Try a smaller dt$other."
+    return nothing
 end
 
 function SciMLBase.solve!(i::SpectralIntegrator)
@@ -92,15 +120,16 @@ function SciMLBase.solve!(i::SpectralIntegrator)
     return SciMLBase.wrap_sol(original, attach(i.prob))
 end
 
-SciMLBase.solve(prob::SpectralPDEProblem, alg::ETDAlgorithm; kwargs...) = solve!(init(prob, alg; kwargs...))
+SciMLBase.solve(prob::SpectralPDEProblem, alg::SpectralAlgorithm; kwargs...) = solve!(init(prob, alg; kwargs...))
 
 """
     solve(prob::SpectralPDEProblem; kwargs...)
 
-Steady problems are solved directly; time-dependent ones with `SpectralETDRK4()`.
+Steady problems are solved directly; time-dependent ones with `SpectralETDRK4()`, or with
+`SpectralETDRK4K()` on domains with walls, where the former loses order when wall data move.
 """
 SciMLBase.solve(prob::SpectralPDEProblem; kwargs...) =
-    prob.tspan === nothing ? solve_steady(prob; kwargs...) : solve(prob, SpectralETDRK4(); kwargs...)
+    prob.tspan === nothing ? solve_steady(prob; kwargs...) : solve(prob, default_algorithm(prob); kwargs...)
 
 """
     solve(prob::SpectralPDEProblem, alg::SciMLBase.AbstractODEAlgorithm; kwargs...)
@@ -116,31 +145,15 @@ end
 "The ODE of the coefficient state `vec(u)` that a `SpectralPDEProblem` stands for."
 function coefficient_problem(prob::SpectralPDEProblem)
     core = prob.problem
-    L = linear_part(core)
-    shape = size(prob.u0)
-    ndims(L) == length(shape) && return split_ode_problem(core, prob.initial, prob.tspan)
-    linear = copyto!(similar(prob.u0, eltype(prob.u0), size(L)), L)
-    # Built on first use: `solve!` attaches this problem to every solution, and
-    # the weight tables of a block symbol are not cheap.
-    cache = Ref{Any}(nothing)
-    function rhs!(du, u, _, t)
-        v, dv = reshape(u, shape), reshape(du, shape)
-        if core.nonlinear! === nothing
-            fill!(dv, 0)
-        else
-            cache[] === nothing && (cache[] = ETDStepper(core, one(real(eltype(prob.u0))); alg = SpectralETD1()))
-            nonlinear_term!(dv, cache[], v, t)
-        end
-        addmul!(dv, linear, v)
-        return nothing
-    end
-    return SciMLBase.ODEProblem(rhs!, vec(copy(prob.u0)), prob.tspan)
+    ndims(linear_part(core)) == ndims(prob.u0) && return split_ode_problem(core, prob.initial, prob.tspan)
+    rhs! = coefficient_rhs(core)
+    return SciMLBase.ODEProblem((du, u, _, t) -> rhs!(du, u, core.params, t), vec(copy(prob.u0)), prob.tspan)
 end
 
 function solve_steady(prob)
     (; g, operators) = prob.steady
     u = if prob.surface === nothing
-        Tuple(solve_mode(prob.plan, prob.domain, op, gi) for (op, gi) in zip(operators, g))
+        Tuple(solve_mode(prob.plan, prob.domain, op, gi, walls_of(prob, i, false)) for (i, (op, gi)) in enumerate(zip(operators, g)))
     else
         Tuple(surface_poisson(prob.surface, .-gi ./ only(values(op))).u for (op, gi) in zip(operators, g))
     end

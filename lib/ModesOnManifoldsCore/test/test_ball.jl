@@ -76,7 +76,7 @@ end
     # Weak Laplacian = divergence of gradient with the wall term of the condition.
     g = gradient(p, a)
     weak = divergence(p, g; noflux = true)
-    boundary isa Real && (weak .-= boundary .* ModesOnManifoldsCore.analyze(p, wall_source(p, Array(u)[:, :, end] |> ArrayType)))
+    boundary isa Real && (weak .-= boundary .* ModesOnManifoldsCore.analyze(p, wall_source(p, (; wall = Array(u)[:, :, end] |> ArrayType))))
     @test maxdiff(weak, laplacian(p, a)) < 1e-9 * maximum(abs, laplacian(p, a))
 end
 
@@ -187,7 +187,7 @@ end
             u, f = smooth.(X...), Δsmooth.(X...)
             slope = to_frame(p, ntuple(i -> getindex.(∇smooth.(X...), i), 3))[1][:, :, end]
             g = boundary === :dirichlet ? u[:, :, end] : boundary === :neumann ? slope : slope .+ boundary .* u[:, :, end]
-            computed = solve_poisson(p, f; boundary = g)
+            computed = solve_poisson(p, f, (; wall = g))
             boundary === :neumann && (computed .+= integrate(p, u .- computed) / integrate(p, one.(u)))
             maxdiff(computed, u)
         end
@@ -201,7 +201,7 @@ end
     p = ball(24)
     X = cartesian_nodes(p)
     u = smooth.(X...)
-    @test maxdiff(solve_poisson(p, Δsmooth.(X...) .- 7 .* u; boundary = u[:, :, end], shift = 7), u) < 1e-10
+    @test maxdiff(solve_poisson(p, Δsmooth.(X...) .- 7 .* u, (; wall = u[:, :, end]); shift = 7), u) < 1e-10
 end
 
 @testset "harmonic extension of wall data" begin
@@ -209,10 +209,10 @@ end
     X = cartesian_nodes(p)
     g = Y3.(X...)[:, :, end]
     @test maxdiff(harmonic_extension(p, g), Y3.(X...)) < 1e-13
-    @test maxdiff(solve_poisson(p, zero(X[1]); boundary = g), Y3.(X...)) < 1e-13
+    @test maxdiff(solve_poisson(p, zero(X[1]), (; wall = g)), Y3.(X...)) < 1e-13
     neumann = ball(8, :neumann)
     @test maxdiff(harmonic_extension(neumann, 3 .* g), Y3.(X...)) < 1e-13
-    @test maxdiff(solve_poisson(neumann, zero(X[1]); boundary = 3 .* g), Y3.(X...)) < 1e-12
+    @test maxdiff(solve_poisson(neumann, zero(X[1]), (; wall = 3 .* g)), Y3.(X...)) < 1e-12
 end
 
 @testset "heat with constant wall data reaches the harmonic steady state" begin
@@ -220,7 +220,7 @@ end
     p = ball(12, 1.5)
     X = cartesian_nodes(p)
     g = (2 + 1.5) .* Y2.(X...)[:, :, end]        # ∂r Y2 = 2 Y2 at the wall
-    u = final(heat(p, wall_source(p, g)), (zero(X[1]),), 20.0; dt = 1.0)[1]
+    u = final(heat(p, wall_source(p, (; wall = g))), (zero(X[1]),), 20.0; dt = 1.0)[1]
     @test maxdiff(u, Y2.(X...)) < 1e-11
 end
 

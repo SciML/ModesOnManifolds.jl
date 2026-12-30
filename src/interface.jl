@@ -8,8 +8,14 @@ PDEBase.supported_conditions(::SpectralDiscretization) = PDEBase.SupportedCondit
     geometries = (FlatTorus, RoundSphere, CurvedSurface), dirichlet = false, neumann = false,
     robin = false, periodic = false, interface = false,
     notes = "Closed domains: there is no boundary; periodicity is built into FlatTorus.")
+PDEBase.supported_conditions(::SpectralDiscretization{<:WalledDomain}) = PDEBase.SupportedConditions(
+    geometries = (SolidBall, SolidCylinder, SolidTorus, Annulus), dirichlet = true, neumann = true,
+    robin = true, periodic = false, interface = false,
+    notes = "One condition per face and unknown, linear with constant coefficients.")
 
-function check_coordinates(domain, n)
+check_coordinates(domain::WalledDomain, variables) = iscartesian(domain, variables)
+function check_coordinates(domain, variables)
+    n = length(variables)
     if domain isa FlatTorus
         d = size(domain.lattice, 1)
         n == d || fail("a $d-dimensional FlatTorus needs $d coordinates, got $n")
@@ -24,10 +30,10 @@ function PDEBase.interface_errors(pdesys::PDESystem, disc::SpectralDiscretizatio
     spatial = 0
     for pairing in pdesys.domain
         variables = unwrap(pairing.variables)
-        if pairing.domain isa ClosedDomain
+        if pairing.domain isa SpatialDomain
             pairing.domain == disc.domain || fail("the PDESystem's domain is not the domain of the SpectralDiscretization")
             spatial += 1
-            check_coordinates(disc.domain, iscall(variables) && operation(variables) === tuple ? length(arguments(variables)) : 1)
+            check_coordinates(disc.domain, bound_variables(pairing))
         elseif !(pairing.domain isa DomainSets.AbstractInterval && disc.time !== nothing && isequal(variables, unwrap(disc.time)))
             fail("unsupported domain `$(pairing.domain)` for `$variables`: pair the spatial coordinates with a FlatTorus, RoundSphere or CurvedSurface, and give a time variable to SpectralDiscretization(Ω, t; ...)")
         end
@@ -51,6 +57,9 @@ function PDEBase.interface_errors(pdesys::PDESystem, v::PDEBase.VariableMap, dis
             :boundary
         end
         kind === :initial && continue
+        disc.domain isa WalledDomain && (PDEBase._first_trace(bc) === nothing ?
+            fail("unsupported condition `$bc`: it is neither at the initial time nor on a face " *
+                "($(join(repr.(face_names(disc.domain)), ", "))); write `u(t, Γ)` with `Γ = boundarypiece(Ω, face)`") : continue)
         fail("unsupported condition `$bc`: a closed domain has no boundary, so only initial conditions `u(t0, x...) ~ ...` are accepted (periodicity is built into the domain)")
     end
     return nothing
@@ -80,19 +89,22 @@ mutable struct SpectralSpace <: PDEBase.AbstractDiscreteSpace
     compiler::Compiler
     parameters::Dict{Any,Any}     # substituted into the equations
     defaults::Vector{Float64}     # of the live parameters, `compiler.parameters`
+    conditions::Any               # what `read_walls` returned
 end
 
 function PDEBase.construct_discrete_space(v::PDEBase.VariableMap, disc::SpectralDiscretization)
     domain = disc.domain
-    geometry = domain isa CurvedSurface ? :surface : domain isa FlatTorus ? :torus : :sphere
+    geometry = domain isa CurvedSurface ? :surface : domain isa FlatTorus ? :torus : domain isa WalledDomain ? :walled : :sphere
     periodic = model_of(domain) isa FlatTorus
     coordinates = collect(Any, map(unwrap, v.spatial_axes))
-    dimension = geometry === :torus ? length(coordinates) : geometry === :sphere ? domain.n : 2
+    dimension = geometry === :torus ? length(coordinates) : geometry === :sphere ? domain.n :
+        geometry === :walled ? length(coordinates) : 2
+    symmetry = geometry === :walled ? symmetry_index(domain) : dimension
     operations = collect(Any, v.depvar_ops)       # declared order; `v.ū` is not
     calls = Any[unwrap(op(v.args[op]...)) for op in operations]
-    compiler = Compiler(geometry, periodic, dimension, v.time, coordinates, operations, calls,
-        zeros(Int, length(calls)), Dict{Int,Int}(), [], [])
-    return SpectralSpace(compiler, Dict(), Float64[])
+    compiler = Compiler(geometry, domain, periodic, dimension, symmetry, v.time, coordinates, operations, calls,
+        zeros(Int, length(calls)), Dict{Int,Int}(), [], [], nothing)
+    return SpectralSpace(compiler, Dict(), Float64[], nothing)
 end
 
 struct SpectralEquationMap <: PDEBase.AbstractVarEqMapping
@@ -119,6 +131,7 @@ end
 function PDEBase.construct_var_equation_mapping(equations, boundarymap, s::SpectralSpace, disc::SpectralDiscretization)
     c = s.compiler
     length(equations) == length(c.calls) || fail("need exactly one equation per dependent variable")
+    c.geometry === :walled && (s.conditions = read_walls(c, boundarymap))
     c.time === nothing &&
         return SpectralEquationMap(Dict{Any,Int}(eq => i for (i, eq) in enumerate(equations)), c.calls)
 
@@ -146,6 +159,8 @@ function PDEBase.construct_differential_discretizer(pdesys, s::SpectralSpace, di
     # An exponent decides how a power is evaluated and dealiased, so it stays a number.
     fixed = Set{Any}()
     foreach(eq -> exponent_variables!(fixed, unwrap(eq.lhs - eq.rhs)), [pdesys.eqs isa Equation ? [pdesys.eqs] : pdesys.eqs; pdesys.bcs])
+    # The coefficients of a wall condition fix the modes.
+    s.conditions === nothing || foreach(((α, β),) -> union!(fixed, Symbolics.get_variables(α), Symbolics.get_variables(β)), s.conditions[2])
     for entry in (pdesys.ps isa AbstractVector ? pdesys.ps : [])
         name = unwrap(entry isa Pair ? entry.first : entry)
         value = haskey(values, name) ? number(values[name]) : nothing
@@ -155,6 +170,7 @@ function PDEBase.construct_differential_discretizer(pdesys, s::SpectralSpace, di
         delete!(values, name)
     end
     merge!(s.parameters, values)
+    s.conditions === nothing || (s.compiler.walls = Walls(s.compiler, s.conditions..., s.parameters))
     return nothing
 end
 
@@ -199,6 +215,7 @@ function evolution_equation!(state, c, i, eq, split)
     for ((j, m), v) in split.exact
         value = factor * v
         iszero(value) && continue
+        c.geometry === :walled && check_exact(c, m, names[i])
         if c.geometry === :surface && !(m == id || m == unit(c, 1))
             m[1] > 0 && fail("unsupported operator in the equation for `$(names[i])`: a surface supports Δ once (no Δ², no ∂φΔ)")
             push!(pointwise_terms, value * apply!(c, m, j))

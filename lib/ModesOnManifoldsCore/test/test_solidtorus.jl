@@ -43,17 +43,15 @@ function some_coefficients(p)
     return copyto!(a, host)
 end
 
-# Wall data for a temperature with the Cartesian gradient ∇T: `side` for Bi > 0, else `flux`.
+# Wall data for a temperature with the Cartesian gradient ∇T.
 function normal_derivative(p, ∇T)
     _, θ, φ = nodes(p)
     g = ∇T.(cartesian_nodes(p)...)
     return (cos.(θ) .* (cos.(φ) .* getindex.(g, 1) .+ sin.(φ) .* getindex.(g, 2)) .+ sin.(θ) .* getindex.(g, 3))[end, :, :]
 end
 function walls(p, T, ∇T)
-    flux = KR .* normal_derivative(p, ∇T)
-    h, values = p.domain.h_side, T.(cartesian_nodes(p)...)[end, :, :]
-    h == 0 && return (; flux)
-    return (; side = isinf(h) ? values : values .+ flux ./ h)
+    h, values = wall_faces(p).side, T.(cartesian_nodes(p)...)[end, :, :]
+    return (; side = isinf(h) ? values : normal_derivative(p, ∇T) .+ h .* values)
 end
 const WALLS = ("Neumann" => 0.0, "Robin Bi = 0.5" => 0.5, "Dirichlet" => Inf)
 remove_mean(p, T) = p.domain.h_side == 0 ? T .- integrate(p, T) / integrate(p, one.(T)) : T
@@ -148,7 +146,7 @@ end
     for (name, (T, ∇T)) in polynomials, (wall, Bi) in WALLS, major_radius in (R0, A0 / 0.9)
         p = ring(5, 4; Bi, major_radius)
         exact = remove_mean(p, T.(cartesian_nodes(p)...))
-        err = maxdiff(solve_poisson(p, zero(p.grid); walls(p, T, ∇T)...), exact) / maximum(abs, exact)
+        err = maxdiff(solve_poisson(p, zero(p.grid), walls(p, T, ∇T)), exact) / maximum(abs, exact)
         @printf("  %-29s %-15s a/R0 = %.2f  N = 5, K = 4:  %.1e\n", name, wall, A0 / major_radius, err)
         @test err < 1e-11
     end
@@ -158,7 +156,7 @@ end
     for (wall, Bi) in WALLS
         errs = map((6, 12, 18, 24, 30)) do N
             p = ring(N, N; Bi)
-            maxdiff(solve_poisson(p, zero(p.grid); walls(p, charge, ∇charge)...), remove_mean(p, charge.(cartesian_nodes(p)...)))
+            maxdiff(solve_poisson(p, zero(p.grid), walls(p, charge, ∇charge)), remove_mean(p, charge.(cartesian_nodes(p)...)))
         end
         @printf("  point charge, %-15s N = K = 6, 12, 18, 24, 30:  %s\n", wall, show_errors(errs))
         @test errs[end] < 1e-8 && errs[3] < errs[1] / 100
@@ -199,19 +197,21 @@ twisted(X, Y, Z) = (X^2 - Y^2) * exp(Z) + X * cos(Z)
             conduction = k_φ == KR ? KR .* Δsmooth.(x...) :
                 KR .* Δtwisted.(x...) .+ (k_φ - KR) .* ∂φφtwisted.(x...) ./ (R0 .* p.h) .^ 2
             shift == 0 && (exact = remove_mean(p, exact))
-            maxdiff(solve_poisson(p, conduction ./ C .- shift .* T.(x...); shift, walls(p, T, ∇T)...), exact)
+            maxdiff(solve_poisson(p, conduction ./ C .- shift .* T.(x...), walls(p, T, ∇T); shift), exact)
         end
         @printf("  Poisson %-15s %-13s shift %d  %s\n", wall, name, shift, show_errors(errs))
         @test errs[end] < 1e-10 && errs[3] < errs[1] / 1e3
     end
     p = ring(6, 4; Bi = 0.0)
-    @test_logs (:warn,) solve_poisson(p, zero(p.grid); flux = 1.0)
+    @test_logs (:warn,) solve_poisson(p, zero(p.grid), (; side = 1.0))
     # The far side at one temperature: so is the ring.
     for Bi in (0.5, Inf)
         p = ring(6, 4; Bi)
-        @test maxdiff(solve_poisson(p, zero(p.grid); side = 2.5), 2.5) < 1e-12
+        @test maxdiff(solve_poisson(p, zero(p.grid), (; side = isinf(Bi) ? 2.5 : 2.5 * wall_faces(p).side)), 2.5) < 1e-12
     end
 end
+
+conduction(p; kw...) = SpectralProblem(p, 1; symbol = (λ, _, _) -> (λ,), kw...)
 
 @testset "heat" begin
     println("\nheat equation")
@@ -220,7 +220,7 @@ end
         p = ring(10, 6; Bi)
         a = some_coefficients(p)
         tf = 0.01
-        run(n) = solve(solid_torus_problem(p), (synthesize(p, a),), (0.0, tf); dt = tf / n).u[end][1]
+        run(n) = solve(conduction(p), (synthesize(p, a),), (0.0, tf); dt = tf / n).u[end][1]
         one_step, exact = run(1), synthesize(p, exp.(tf .* laplacian_eigenvalues(p)) .* a)
         @test maxdiff(one_step, exact) < 1e-12 && maxdiff(run(37), exact) < 1e-12
         # A solution of the heat equation in space, with its values on the wall as moving data.
@@ -228,26 +228,25 @@ end
         T(t) = (X, Y, Z) -> exp(-2κ * t) * cos(X + 0.3) * cos(Z) + exp(-κ * t) * sin(Y)
         ∇T(t) = (X, Y, Z) -> (-exp(-2κ * t) * sin(X + 0.3) * cos(Z), exp(-κ * t) * cos(Y), -exp(-2κ * t) * cos(X + 0.3) * sin(Z))
         p = ring(14, 12; Bi)
-        data = Bi == 0 ? (; flux = t -> walls(p, T(t), ∇T(t)).flux) : (; side = t -> walls(p, T(t), ∇T(t)).side)
-        lift = Bi == 0 ? 0 : wall_lift(p; side = data.side(1.0))
-        errs = map((10, 20, 40, 80)) do n
-            u = solve(solid_torus_problem(p; data...), (T(0.0).(cartesian_nodes(p)...),), (0.0, 1.0); dt = 1 / n).u[end][1]
-            maxdiff(u .+ lift, T(1.0).(cartesian_nodes(p)...))
+        errs = map((5, 10, 20)) do n
+            problem = conduction(p; walls = (_, t) -> (walls(p, T(t), ∇T(t)),))
+            u = solve(problem, (T(0.0).(cartesian_nodes(p)...),), (0.0, 1.0); dt = 1 / n).u[end][1]
+            maxdiff(u, T(1.0).(cartesian_nodes(p)...))
         end
-        @printf("  %-15s solution of space, moving wall data, 10, 20, 40, 80 steps:  %s  orders %s\n", wall, show_errors(errs), show_orders(errs))
-        @test errs[end] < 1e-6 && orders(errs)[end] > 2.8
+        @printf("  %-15s solution of space, moving wall data, 5, 10, 20 steps:  %s  orders %s\n", wall, show_errors(errs), show_orders(errs))
+        @test errs[end] < 1e-6 && orders(errs)[1] > 3.6
     end
 end
 
 @testset "Allen–Cahn, generic stepper" begin
     # c ∂t T = k ΔT + 30 (T - T³) from data with both phases, dealiased.
     println("\nAllen–Cahn in the ring to t = 0.1, max error against 640 steps")
-    reaction!(q, T, ctx, _, t) = (q .= 30 .* (T .- T .^ 3))
+    reaction!(dU, U, ctx, _, t) = (dU[1] .= 30 / C .* (U[1] .- U[1] .^ 3))
     # Zero with its gradient on the wall.
     initial(X, Y, Z) = (s = 1 - ((hypot(X, Y) - R0)^2 + Z^2) / A0^2; s^2 * (X + 0.5Y * X - 2Z))
     start(p, ArrayType = Array) = ArrayType(initial.(map(Array, cartesian_nodes(p))...))
     ringk(N, K; Bi, ArrayType = Array) = plan(SolidTorusDomain(N, K; major_radius = R0, radius = A0, k_r = 1, heat_capacity = C, h_side = Bi / A0, oversample = 2), ArrayType)
-    run(p, n; u = start(p)) = solve(solid_torus_problem(p; source! = reaction!), (u,), (0.0, 0.1); dt = 0.1 / n).u[end][1]
+    run(p, n; u = start(p)) = solve(conduction(p; nonlinear! = reaction!), (u,), (0.0, 0.1); dt = 0.1 / n).u[end][1]
     points = ([R0, 0.0, -1.0, 0.6, 0.9], [0.0, R0, 0.5, -1.1, 0.0], [0.0, 0.2, -0.3, 0.1, 0.0])
     for (wall, Bi) in WALLS
         p = ringk(12, 12; Bi)
@@ -273,8 +272,8 @@ end
         host, device = ring(6, 4; Bi), ring(6, 4; Bi, ArrayType = JLArray)
         data = walls(host, smooth, ∇smooth)
         f = KR / C .* Δsmooth.(cartesian_nodes(host)...)
-        u = solve_poisson(device, JLArray(f); map(JLArray, data)...)
-        @test u isa JLArray && maxdiff(Array(u), solve_poisson(host, f; data...)) < 1e-12
+        u = solve_poisson(device, JLArray(f), map(JLArray, data))
+        @test u isa JLArray && maxdiff(Array(u), solve_poisson(host, f, data)) < 1e-12
         single = ring(12, 10; Bi, T = Float32)
         v = synthesize(single, some_coefficients(single))
         @test eltype(v) == Float32 && maxdiff(synthesize(single, analyze(single, v)), v) < 1e-3
@@ -283,9 +282,9 @@ end
     @test_throws ArgumentError SolidTorusDomain(4, 4; major_radius = 1, radius = 1)
     @test_throws ArgumentError SolidTorusDomain(4, 4; h_side = -1)
     p = ring(4, 3; Bi = Inf)
-    @test_throws ArgumentError wall_load(p; flux = 1.0)
-    @test_throws ArgumentError wall_lift(p; flux = 1.0)
-    @test_throws DimensionMismatch wall_load(p; side = zeros(2, 2))
+    @test_throws ArgumentError wall_load(p, (; flux = 1.0))
+    @test_throws ArgumentError wall_lift(p, (; flux = 1.0))
+    @test_throws DimensionMismatch wall_load(p, (; side = zeros(2, 2)))
 end
 
 @testset "threaded, serial and generic products agree, Bi = $Bi" for (_, Bi) in WALLS

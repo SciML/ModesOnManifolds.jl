@@ -72,8 +72,8 @@ function ball_results(p, surface, wall, points)
     reaction = SpectralProblem(p, 1; symbol = diffusion, nonlinear! = logistic!)
     tables = map(name -> getfield(p, name), (:values, :derivatives, :values_adjoint, :derivatives_adjoint, :wall, :eigenvalues, :dφ, :quadrature))
     return tables, nodes(p), calculus(p, a), divergence(p, gradient(p, a); noflux = true), final(reaction, (u,)),
-        harmonic_extension(p, balanced), isfinite(α) ? wall_source(p, wall) : 0.0, solve_poisson(p, f),
-        solve_poisson(p, f; boundary = balanced), solve_poisson(p, f; boundary = wall, shift = 1.5), evaluate(p, a, points...)
+        harmonic_extension(p, balanced), isfinite(α) ? wall_source(p, (; wall)) : 0.0, solve_poisson(p, f),
+        solve_poisson(p, f, (; wall = balanced)), solve_poisson(p, f, (; wall); shift = 1.5), evaluate(p, a, points...)
 end
 
 for boundary in (:dirichlet, :neumann, 1.5)
@@ -139,12 +139,21 @@ pin("cylinder periodic") do
     return cylinder_results(p, walls, walls, cylinder_problem), cylinder_imex(p, rough(gridsize(p)), (0.0, 0.1); dt = 0.02, side = 1.0)
 end
 
-for (name, h_side) in ("Neumann" => 0.0, "Robin" => 0.8, "Dirichlet" => Inf)
-    pin("solid torus $name") do
+for (name, h_side) in ("Neumann" => 0.0, "Robin" => 0.8, "Dirichlet" => Inf), part in ("static", "stepping")
+    pin("solid torus $name, $part") do
         p = plan(SolidTorusDomain(5, 3; major_radius = 1.7, radius = 0.6, k_r = 2, k_φ = 3, heat_capacity = 1.5, h_side); threaded = false)
         dims = gridsize(p)[2:3]
-        walls = isinf(h_side) ? (; side = rough(dims, 2)) : (; side = rough(dims, 2), flux = rough(dims, 3))
-        return cylinder_results(p, walls, walls, solid_torus_problem), evaluate(p, rough_coefficients(p), [1.7, 1.9], [0.0, 0.3], [0.0, 0.2])
+        walls = (; side = isinf(h_side) ? rough(dims, 2) : (h_side .* rough(dims, 2) .+ rough(dims, 3)) ./ 2)
+        a = rough_coefficients(p)
+        u = synthesize(p, a)
+        if part == "stepping"
+            source!(dU, U, ctx, params, t) = (dU[1] .= (0.3 .* U[1] .- 0.1 .* U[1] .^ 3 .+ sin(t)) ./ 1.5)
+            data = ((walls,), (params, t) -> ((; side = (1 + t) .* walls.side),))
+            problems = [SpectralProblem(p, 1; symbol = (λ, ds, _) -> (λ,), nonlinear!, walls) for nonlinear! in (nothing, source!), walls in data]
+            return map(problem -> final(problem, (u,)), problems)
+        end
+        return synthesize(p, a), gradient(p, a), wall_load(p, walls), wall_source(p, walls), wall_lift(p, walls),
+            solve_poisson(p, u; shift = 0.7), solve_poisson(p, u, walls; shift = 0.7), evaluate(p, a, [1.7, 1.9], [0.0, 0.3], [0.0, 0.2])
     end
 end
 
@@ -152,7 +161,7 @@ for (name, h) in ("flux" => (0, 0), "mixed" => (Inf, 0.7))
     pin("annulus $name") do
         p = plan(AnnulusDomain(4, 7; r1 = 0.7, r2 = 1.6, h_inner = h[1], h_outer = h[2]))
         f, inner, outer = rough(gridsize(p)), rough((gridsize(p)[2],), 2), 0.3
-        return solve_poisson(p, f; inner, outer, shift = 0.4), solve_poisson(p, synthesize(p, analyze(p, f)); inner, outer, shift = 1), analyze(p, f), annulus_dtn(p.domain, 2)
+        return solve_poisson(p, f, (; inner, outer); shift = 0.4), solve_poisson(p, synthesize(p, analyze(p, f)), (; inner, outer); shift = 1), analyze(p, f), annulus_dtn(p.domain, 2)
     end
 end
 
@@ -297,9 +306,12 @@ const RECORDED = Dict{String, Tuple{UInt64, Float64, Float64}}(
     "cylinder fixed" => (0x914908e2b71d7881, 477.96439105426396, 19526.8555719592),
     "cylinder insulated" => (0xcb3cae8dd6b0ce34, -65.24603675491606, 33830.2010795971),
     "cylinder periodic" => (0x3db5a1c821f749ae, 8.370977250570315, 4716.753494195601),
-    "solid torus Neumann" => (0x9847268ce925b64d, 50.914426829139146, 7919.381932317959),
-    "solid torus Robin" => (0xb5dac659fd07cf89, 43.39882789275366, 8876.852276736294),
-    "solid torus Dirichlet" => (0x649dcb2f3b184a59, 109.7275738209265, 14817.872704855821),
+    "solid torus Neumann, static" => (0x0e3bff56bcaa5456, 50.90468699697972, 7740.259150255163),
+    "solid torus Neumann, stepping" => (0x5da577075a397fad, -0.37852477132304585, 179.64845762182418),
+    "solid torus Robin, static" => (0xd00dacdb9b3d6d98, 43.34750348696041, 8712.681617819542),
+    "solid torus Robin, stepping" => (0xe00a63661d66ef16, -0.3034185176370591, 166.44943940693517),
+    "solid torus Dirichlet, static" => (0x8f8a140f4f71e8f0, 108.10575185586501, 14631.99696901893),
+    "solid torus Dirichlet, stepping" => (0xd9a765c1efeb2be1, -0.35986947526922564, 535.268317151275),
     "annulus flux" => (0xb4b7699e339069a1, 4.871873271166985, 141.2399058813228),
     "annulus mixed" => (0x96495bdc99ab6893, 4.200159995890272, 53.78018831986535),
     "surface general" => (0x964d172f03136c88, 15.890115272048092, 9629.565330708809),

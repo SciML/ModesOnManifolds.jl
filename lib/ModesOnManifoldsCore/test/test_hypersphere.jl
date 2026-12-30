@@ -345,7 +345,7 @@ end
     @test integrate(p, u .^ 2) ≈ norm²
     boundary === :dirichlet && @test maxabs(selectdim(u, d, gridsize(p)[d])) < 1e-12
     weak = divergence(p, gradient(p, a); noflux = true)
-    boundary isa Real && (weak .-= boundary .* analyze(p, wall_source(p, selectdim(u, d, gridsize(p)[d]))))
+    boundary isa Real && (weak .-= boundary .* analyze(p, wall_source(p, (; wall = selectdim(u, d, gridsize(p)[d])))))
     @test maxdiff(weak, laplacian(p, a)) < 1e-10 * maxabs(laplacian(p, a))
 
     x = map(host, cartesian_nodes(p))
@@ -388,8 +388,8 @@ end
             boundary === :neumann && (u = u .- integrate(p, u) / volume(d))
             data = boundary === :dirichlet ? uw : boundary === :neumann ? un : un .+ 1.5 .* uw
             f = sum(abs2, a) .* exp.(dot_product(a, x))
-            shifted = boundary === :neumann ? 0.0 : maxdiff(solve_poisson(p, f .- 2 .* u; boundary = data, shift = 2), u)
-            max(shifted, maxdiff(solve_poisson(p, f; boundary = data), u))
+            shifted = boundary === :neumann ? 0.0 : maxdiff(solve_poisson(p, f .- 2 .* u, (; wall = data); shift = 2), u)
+            max(shifted, maxdiff(solve_poisson(p, f, (; wall = data)), u))
         end
         @printf("  L=%2d  Dirichlet %.1e  Neumann %.1e  Robin %.1e\n", L, errors...)
         L == last(Ls) && @test maximum(errors) < 1e-11
@@ -458,11 +458,11 @@ end
         u = exp.(ax)
         wall(f) = copy(selectdim(f, d, gridsize(p)[d]))
         data = boundary === :dirichlet ? wall(u) : boundary === :neumann ? wall(u .* ax) : wall(u .* ax .+ 1.5 .* u)
-        v = solve_poisson(p, sum(abs2, a) .* u; boundary = data)
+        v = solve_poisson(p, sum(abs2, a) .* u, (; wall = data))
         @test v isa ArrayType{Float64, d}
         mean = boundary === :neumann ? integrate(p, u) / volume(d) : 0.0
         @test maxdiff(v, u .- mean) < 1e-8
-        shifted = solve_poisson(p, (sum(abs2, a) - 2) .* u; boundary = data, shift = 2)
+        shifted = solve_poisson(p, (sum(abs2, a) - 2) .* u, (; wall = data); shift = 2)
         @test maxdiff(shifted, u) < 1e-8
         host(v), host(shifted)
     end

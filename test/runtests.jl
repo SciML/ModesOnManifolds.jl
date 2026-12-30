@@ -809,6 +809,12 @@ end
     @test maxdiff(sol[u(x, y)], -0.5 .* sin.(sol[x]) .* one.(sol[y]')) < 1e-12
 end
 
+@testset "core names are exported as they are" begin
+    core = filter(!=(:ModesOnManifoldsCore), names(ModesOnManifoldsCore))
+    @test core ⊆ names(ModesOnManifolds)
+    @test all(name -> getglobal(ModesOnManifolds, name) === getglobal(ModesOnManifoldsCore, name), core)
+end
+
 @testset "no FFTW is loaded" begin
     @test !any(k -> startswith(k.name, "FFTW"), keys(Base.loaded_modules))
     @test SpectralETDRK4() isa SciMLBase.AbstractODEAlgorithm
@@ -830,14 +836,22 @@ end
     @test read(`$(Base.julia_cmd()) --startup-file=no --project=$project -e $code`, String) == "true"
 end
 
-@testset "README example" begin
+include("walls.jl")
+
+@testset "README examples" begin
     readme = read(joinpath(@__DIR__, "..", "docs", "SYMBOLIC.md"), String)
-    code = match(r"```julia\n(.*?)```"s, readme)[1]
-    m = Module()
-    Core.eval(m, :(using Base))
-    include_string(m, code)
-    spots = Core.eval(m, :(selectdim(sol[v(t, x, y, z)], 1, length(sol.t))))
+    function run_example(containing)
+        code = only(m[1] for m in eachmatch(r"```julia\n(.*?)```"s, readme) if occursin(containing, m[1]))
+        m = Module()
+        Core.eval(m, :(using Base))
+        include_string(m, code)
+        return m
+    end
+    spots = Core.eval(run_example("@named gs"), :(selectdim(sol[v(t, x, y, z)], 1, length(sol.t))))
     @test maximum(spots) > 0.2 && minimum(spots) < 0.05
+    rod = run_example("SolidCylinder(0.5, 2.0)")
+    @test Core.eval(rod, :(sol(1.0, 0.2, 0.0, 0.4; dv = U))) ≈ 1 - cos(3) atol = 1e-8
+    @test Core.eval(rod, :(warmer(1.0, 0.0, 1.0, 0.0; dv = U) - sol(1.0, 0.0, 1.0, 0.0; dv = U))) > 0.01
 end
 
 end

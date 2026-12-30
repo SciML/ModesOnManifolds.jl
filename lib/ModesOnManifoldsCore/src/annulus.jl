@@ -416,7 +416,22 @@ struct AnnulusPlan{T, A3, A2, V} <: AbstractSpectralPlan
     θ::A2
     quadrature::A2
     radii::V
+    derivatives::A3       # R_mn'(r)
+    derivatives_adjoint::A3
+    trace::A3             # (n, 2, M+1): R_mn on the walls
+    wall_dlift::A3        # derivative of wall_lift
+    extrapolation::A2     # (2, nr): values on the walls of a polynomial given on the grid
+    modes::Vector{CylinderModes}
+    wall_grid::A2         # (2, nθ) scratch
 end
+
+coordinates(::AnnulusDomain) = (r = :radial, θ = :periodic)
+frame(::AnnulusDomain) = (r = (1, _unit_scale), θ = (2, (r, θ) -> r))
+_to_cartesian(::AnnulusDomain, r, θ) = (r .* cos.(θ), r .* sin.(θ))
+wall_faces(d::AnnulusDomain) = (inner = d.h_inner, outer = d.h_outer)
+_with_walls(d::AnnulusDomain, h) = _replace(d; h_inner = get(h, :inner, d.h_inner), h_outer = get(h, :outer, d.h_outer))
+_wall_position(d::AnnulusDomain, face) = (1, face === :inner ? d.r1 : d.r2)
+_annulus_face(face) = face === :inner ? 1 : 2
 
 """
     plan(d::AnnulusDomain, ArrayType = Array, T = Float64)
@@ -431,8 +446,10 @@ function plan(d::AnnulusDomain, ::Type{ArrayType} = Array, ::Type{T} = Float64) 
     θ = 2π .* (0:(nθ - 1)) ./ nθ
     n = N + 1 - count(isinf, biot)
     values, wall_load, wall_lift = zeros(nr, n, M + 1), zeros(n, 2, M + 1), zeros(nr, 2, M + 1)
+    derivatives, trace, wall_dlift = zero(values), zero(wall_load), zero(wall_lift)
     eigenvalues = zeros(n, M + 1)
-    for m in 0:M
+    dP = _cylinder_slab_functions(N, (r .- d.r1) ./ (d.r2 - d.r1))[2] ./ (d.r2 - d.r1)
+    modes = map(0:M) do m
         _, fine_weight, fine, stiffness = _annulus_radial(d, m, _annulus_points(d))
         q = _cylinder_modes(fine, fine_weight, stiffness, biot; conserved = m == 0 && biot == [0, 0])
         values[:, :, m + 1] = P * q.X
@@ -441,7 +458,18 @@ function plan(d::AnnulusDomain, ::Type{ArrayType} = Array, ::Type{T} = Float64) 
             wall_load[:, i, m + 1] = isinf(biot[i]) ? q.load[:, i] : radius .* q.X[i, :]
         end
         wall_lift[:, :, m + 1] = P * q.lift
+        derivatives[:, :, m + 1], wall_dlift[:, :, m + 1] = dP * q.X, dP * q.lift
+        trace[:, :, m + 1] = transpose(q.X[1:2, :])
+        q
     end
+    # Expansion in Legendre polynomials, which are (±1)^k on the walls.
+    x, w = gausslegendre(nr)
+    legendre = ones(nr, nr)
+    nr > 1 && (legendre[:, 2] = x)
+    for k in 2:(nr - 1)
+        legendre[:, k + 1] = ((2k - 1) .* x .* legendre[:, k] .- (k - 1) .* legendre[:, k - 1]) ./ k
+    end
+    extrapolation = [sum(sign^k * (k + 0.5) * w[i] * legendre[i, k + 1] for k in 0:(nr - 1)) for sign in (-1, 1), i in 1:nr]
     phase = (0:M) .* θ'
     synthesis = [(m == 0 ? 1 : 2) / sqrt(2π) for m in 0:M] .* cos.(phase), [-2 / sqrt(2π) for m in 0:M] .* sin.(phase)
     analysis = permutedims([cos.(phase); .-sin.(phase)]) .* (sqrt(2π) / nθ)
@@ -450,6 +478,8 @@ function plan(d::AnnulusDomain, ::Type{ArrayType} = Array, ::Type{T} = Float64) 
     return AnnulusPlan{T, typeof(move(values)), typeof(move(eigenvalues)), typeof(move(r))}(
         d, move(values), move(adjoint), move(vcat(synthesis...)), move(analysis), move(wall_load), move(wall_lift),
         move(eigenvalues), move(reshape(r, :, 1)), move(reshape(θ, 1, :)), move(weight .* fill(2π / nθ, 1, nθ)), move(r),
+        move(derivatives), move(permutedims(derivatives .* weight, (2, 1, 3))), move(trace), move(wall_dlift), move(extrapolation), modes,
+        move(zeros(2, nθ)),
     )
 end
 
@@ -459,6 +489,7 @@ laplacian_eigenvalues(p::AnnulusPlan) = p.eigenvalues
 "`nodes(p::AnnulusPlan)`: `(r, θ)`, in the order of the grid dimensions."
 nodes(p::AnnulusPlan) = (p.r, p.θ)
 quadrature_weights(p::AnnulusPlan) = p.quadrature
+quadrature_weights(p::AnnulusPlan, face::Symbol) = fill!(similar(p.wall_grid, _wall_size(p, face)), _wall_position(p.domain, face)[2] * 2π / p.domain.nθ)
 derivative_symbols(p::AnnulusPlan) = (; ∂θ = im .* transpose(similar(p.radii, p.domain.M + 1) .= 0:p.domain.M))
 
 # table (a, b, M+1) times v (b, M+1), order by order.
@@ -477,31 +508,66 @@ synthesize(p::AnnulusPlan, a) = _annulus_angular(p, _annulus_radial_apply(p.valu
 analyze!(a, p::AnnulusPlan, u) = copyto!(a, analyze(p, u))
 synthesize!(u, p::AnnulusPlan, a) = copyto!(u, synthesize(p, a))
 
-"""
-    solve_poisson(p::AnnulusPlan, f; inner = 0, outer = 0, shift = 0)
-
-Solution of `Δu - shift u = f` with the wall data `g` of `AnnulusDomain`, each a number or an
-array over the angles of the grid.
-"""
-function solve_poisson(p::AnnulusPlan{T}, f; inner = 0, outer = 0, shift = 0) where {T}
-    λ, d, K = p.eigenvalues, p.domain, p.domain.M + 1
-    data = similar(p.θ, 2, d.nθ)
-    data[1:1, :] .= inner isa Number ? inner : transpose(inner)
-    data[2:2, :] .= outer isa Number ? outer : transpose(outer)
-    c = data * p.analysis
-    g = complex.(view(c, :, 1:K), view(c, :, (K + 1):(2K)))
-    a = analyze(p, f) .- _annulus_radial_apply(p.wall_load, g)
-    if d.h_inner == d.h_outer == 0 && shift == 0
-        # ∫f = ∮g is needed; the mean of the difference is dropped.
-        excess = integrate(p, f) - (d.r1 * sum(data[1:1, :]) + d.r2 * sum(data[2:2, :])) * 2π / d.nθ
-        abs(excess) > sqrt(eps(T)) * (integrate(p, abs.(f)) + sum(abs, data) * d.r2) &&
-            @warn "solve_poisson: right-hand side has non-zero mean, which is ignored" excess
-    end
-    _divide_shifted!(a, λ, shift)
-    u = synthesize(p, a)
-    isinf(d.h_inner) || isinf(d.h_outer) || return u
-    return u .+ _annulus_angular(p, _annulus_radial_apply(p.wall_lift, g))
+"`gradient(p::AnnulusPlan, a)`: grid components `(∂r, ∂θ/r)`."
+function gradient(p::AnnulusPlan, a)
+    vθ = synthesize(p, derivative_symbols(p).∂θ .* a)
+    vθ ./= p.r
+    return _annulus_angular(p, _annulus_radial_apply(p.derivatives, a)), vθ
 end
+
+"""
+    divergence(p::AnnulusPlan, v; noflux = false)
+
+Coefficients of the projection of `div v` for grid components `v = (v_r, v_θ)`, in the weak form of
+`divergence(p::BallPlan, v)`. The grid has no nodes on the walls: `v_r` is extrapolated to them.
+"""
+function divergence(p::AnnulusPlan, (vr, vθ)::NTuple{2, AbstractArray}; noflux::Bool = false)
+    K = p.domain.M + 1
+    coefficients(v) = (c = v * p.analysis; complex.(view(c, :, 1:K), view(c, :, (K + 1):(2K))))
+    radial = coefficients(vr)
+    out = derivative_symbols(p).∂θ .* _annulus_radial_apply(p.adjoint, coefficients(vθ ./ p.r)) .- _annulus_radial_apply(p.derivatives_adjoint, radial)
+    noflux && return out
+    walls = p.extrapolation * radial
+    for (i, scale) in ((1, -p.domain.r1), (2, p.domain.r2))
+        out .+= eltype(p.r)(scale) .* view(p.trace, :, i, :) .* view(walls, i:i, :)
+    end
+    return out
+end
+
+# Fourier coefficients (2, M+1) of the data on both circles.
+function _annulus_wall_coefficients(p, walls)
+    fill!(p.wall_grid, 0)
+    _foreach_wall(walls) do face, g
+        _check_face_data(p, face, g)
+        view(p.wall_grid, _annulus_face(face):_annulus_face(face), :) .= g isa Number ? g : reshape(g, 1, :)
+    end
+    c, K = p.wall_grid * p.analysis, p.domain.M + 1
+    return complex.(view(c, :, 1:K), view(c, :, (K + 1):(2K)))
+end
+_add_wall_loads!(b, p::AnnulusPlan, walls) = (b .+= _annulus_radial_apply(p.wall_load, _annulus_wall_coefficients(p, walls)))
+_wall_lift!(w, p::AnnulusPlan, walls) = (w .= _annulus_angular(p, _annulus_radial_apply(p.wall_lift, _annulus_wall_coefficients(p, walls))))
+function _wall_lift_gradient!((vr, vθ), p::AnnulusPlan, walls)
+    g = _annulus_wall_coefficients(p, walls)
+    vr .= _annulus_angular(p, _annulus_radial_apply(p.wall_dlift, g))
+    vθ .= _annulus_angular(p, derivative_symbols(p).∂θ .* _annulus_radial_apply(p.wall_lift, g)) ./ p.r
+    return nothing
+end
+
+evaluate(p::AnnulusPlan, a, x::AbstractArray, y::AbstractArray) = (a = Array(a); _evaluate_annulus(p, m -> p.modes[m + 1].X * a[:, m + 1], x, y))
+function _evaluate_lift(p::AnnulusPlan, walls, (x, y))
+    data = Array(_annulus_wall_coefficients(p, walls))
+    return _evaluate_annulus(p, m -> p.modes[m + 1].lift * data[:, m + 1], x, y)
+end
+# `columns(m)` are the coefficients of order m in the basis of `_cylinder_slab_functions`.
+function _evaluate_annulus(p::AnnulusPlan{T}, columns, x, y) where {T}
+    (; M, N, r1, r2) = p.domain
+    x, y, shape = vec(Float64.(Array(x))), vec(Float64.(Array(y))), size(x)
+    P, θ = _cylinder_slab_functions(N, (hypot.(x, y) .- r1) ./ (r2 - r1))[1], atan.(y, x)
+    total = sum(m -> (m == 0 ? 1 : 2) .* real.((P * columns(m)) .* cis.(m .* θ)), 0:M)
+    return reshape(T.(total ./ sqrt(2π)), shape)
+end
+
+solve_poisson(p::AnnulusPlan, f; shift = 0) = solve_poisson(p, f, (;); shift)
 
 """
     annulus_dtn(d::AnnulusDomain, m)

@@ -2,8 +2,8 @@
 #
 #     X = R cos φ,  Y = R sin φ,  Z = r sin θ,     R = R0 + r cos θ = R0 h,
 #
-# with conduction k_r in the section and k_φ along the ring, and k ∂T/∂n + h_side (T - g) =
-# q on the wall. With ε = a/R0, ρ = r/a and h = 1 + ε ρ cos θ the weak form over the unit disc
+# with conduction k_r in the section and k_φ along the ring, and k_r ∂T/∂n + h_side T = k_r g
+# on the wall. With ε = a/R0, ρ = r/a and h = 1 + ε ρ cos θ the weak form over the unit disc
 # is, for the toroidal wavenumber k,
 #
 #     ∫ h ∇u·∇v + (k_φ/k_r)(kε)² ∫ u v / h + Bi ∮ h u v = λ ∫ h u v,      Bi = h_side a / k_r.
@@ -26,7 +26,7 @@
 
 using LinearAlgebra: Symmetric, diag, eigen, I, mul!
 
-export SolidTorusDomain, solid_torus_problem
+export SolidTorusDomain
 
 struct SolidTorusDomain <: AbstractSpectralDomain
     N::Int
@@ -48,8 +48,9 @@ end
 
 Solid ring in space: a disc of `radius` whose centre runs round a circle of `major_radius >
 radius` in the plane `Z = 0`. Polynomials of degree `N` in the section, wavenumbers up to `K`
-in the toroidal angle `φ`. The wall condition is `k ∂T/∂n + h_side (T - g) = q`, so 0 is a
-Neumann wall, `Inf` a Dirichlet wall and all else Robin. `heat_capacity` is per volume.
+in the toroidal angle `φ`. The wall condition is `k_r ∂T/∂n + h_side T = k_r g`, so 0 is a
+Neumann wall, `Inf` a Dirichlet wall (`T = g`) and all else Robin; `wall_faces` gives `h_side / k_r`.
+A far-side temperature `T∞` is the data `g = h_side T∞ / k_r`. `heat_capacity` is per volume.
 `oversample = (p+1)/2` dealiases a degree-`p` polynomial nonlinearity.
 
 Grid arrays are `(nr, nθ, nφ)` in the minor radius, the poloidal angle from the outward
@@ -160,11 +161,14 @@ struct SolidTorusPart{A1, A2, A3}
     load::A3                        # (n, orders, K+1)
     lift::A3                        # the same, or no columns for finite h_side
     harmonics::A3                   # (nr, 1, orders): ρ^m
+    harmonics_dr::A3
+    harmonics_dθ::A3                # ρ^m / r
     wall_adjoint::A2                # (orders, nθ)
     angular::A3                     # scratch from here on, (nr, 2(K+1), orders)
     radial::A1
     section::A2                     # (n, 2(K+1)): real and imaginary part of k = 0, of k = 1, ...
     modal::A2
+    wall_data::A2                   # (orders, 2(K+1))
 end
 
 struct SolidTorusPlan{T, A3, A2, A4, C3, C2, P, FP, BP} <: AbstractSpectralPlan
@@ -186,6 +190,22 @@ struct SolidTorusPlan{T, A3, A2, A4, C3, C2, P, FP, BP} <: AbstractSpectralPlan
     grid::A3                # scratch from here on
     fourier::C3
     packed::A4              # (nr, 2, K+1, nθ)
+    wall_grid::A2           # (nθ, nφ)
+    wall_spectrum::A2       # (nθ, 2(K+1))
+end
+
+coordinates(::SolidTorusDomain) = (r = :radial, θ = :periodic, φ = :periodic)
+frame(d::SolidTorusDomain) = (r = (1, _unit_scale), θ = (2, (r, θ, φ) -> r), φ = (3, (r, θ, φ) -> d.major_radius + r * cos(θ)))
+_to_cartesian(d::SolidTorusDomain, r, θ, φ) =
+    ((d.major_radius .+ r .* cos.(θ)) .* cos.(φ), (d.major_radius .+ r .* cos.(θ)) .* sin.(φ), r .* sin.(θ) .* one.(φ))
+wall_faces(d::SolidTorusDomain) = (; side = d.h_side / d.k_r)
+_with_walls(d::SolidTorusDomain, h) = _replace(d; h_side = h.side * d.k_r)
+_wall_position(d::SolidTorusDomain, _) = (1, d.radius)
+function quadrature_weights(p::SolidTorusPlan, face::Symbol)
+    (; radius, major_radius, nθ, nφ) = p.domain
+    _, θ, _ = wall_nodes(p, face)
+    T = eltype(θ)
+    return T(radius * 4π^2 / (nθ * nφ)) .* (T(major_radius) .+ T(radius) .* cos.(θ))
 end
 
 gridsize(p::SolidTorusPlan) = size(p.grid)
@@ -239,11 +259,12 @@ function plan(
         orders = _ring_orders(N, parity)
         counts = [length(disc[m + 1].λ) for m in orders]
         n, stops = sum(counts), cumsum(counts)
-        V, dV, U = zeros(nr, maximum(counts), length(orders)), zeros(nr, maximum(counts), length(orders)), zeros(nr, 1, length(orders))
+        V, dV = zeros(nr, maximum(counts), length(orders)), zeros(nr, maximum(counts), length(orders))
+        U, dU = zeros(nr, 1, length(orders)), zeros(nr, 1, length(orders))
         for (i, m) in enumerate(orders)
             P, dP = _cylinder_disc_functions(m, N, ρ)
             V[:, 1:counts[i], i], dV[:, 1:counts[i], i] = _ring_norm(m) .* (P * disc[m + 1].X), _ring_norm(m) .* (dP * disc[m + 1].X)
-            U[:, 1, i] = P[:, 1]
+            U[:, 1, i], dU[:, 1, i] = P[:, 1], dP[:, 1] ./ radius
         end
         wave = reduce(hcat, [_ring_wave(parity, m, θ) for m in orders])
         turn = reduce(hcat, [_ring_turn(parity, m, θ) for m in orders])
@@ -270,8 +291,8 @@ function plan(
         SolidTorusPart(
             range, UnitRange.(stops .- counts .+ 1, stops), backend(wave), backend(turn),
             backend(V ./ size_), backend(dV ./ (size_ * radius)), backend(V ./ (size_ * radius .* ρ)), backend(X),
-            backend(load), backend(lift), backend(U), backend(adjoint_), backend(zeros(nr, 2(K + 1), length(orders))),
-            backend(zeros(maximum(counts) * 2(K + 1))), backend(zeros(n, 2(K + 1))), backend(zeros(n, 2(K + 1))),
+            backend(load), backend(lift), backend(U), backend(dU), backend(U ./ (radius .* ρ)), backend(adjoint_), backend(zeros(nr, 2(K + 1), length(orders))),
+            backend(zeros(maximum(counts) * 2(K + 1))), backend(zeros(n, 2(K + 1))), backend(zeros(n, 2(K + 1))), backend(zeros(length(orders), 2(K + 1))),
         )
     end
 
@@ -285,9 +306,10 @@ function plan(
         backend(reshape(radius .* ρ, :, 1, 1)), backend(reshape(θ, 1, :, 1)), backend(reshape(φ, 1, 1, :)),
         backend(reshape(h, nr, nθ, 1)), backend(reshape(section .* (2π / nφ), nr, nθ, 1)), backend(reshape(section .* (sqrt(2π) / nφ), nr, 1, nθ)),
         backend(toroidal), real_plans(fft, grid, fourier, 3)..., grid, fourier, backend(zeros(nr, 2, K + 1, nθ)),
+        backend(zeros(nθ, nφ)), backend(zeros(nθ, 2(K + 1))),
     )
     return SolidTorusPlan{
-        T, typeof(grid), typeof(fields[5]), typeof(fields[end]), typeof(fourier), typeof(fields[6]),
+        T, typeof(grid), typeof(fields[5]), typeof(fields[end - 2]), typeof(fourier), typeof(fields[6]),
         typeof(parts), typeof(fields[14]), typeof(fields[15]),
     }(fields...)
 end
@@ -370,11 +392,11 @@ end
 # Between `part.angular` and `part.section`, order by order. The rows of one order are not
 # contiguous in `section`, so they go through a buffer.
 _ring_buffer(part, rows) = (columns = size(part.section, 2); reshape(view(part.radial, 1:(length(rows) * columns)), length(rows), columns))
-function _ring_radial_adjoint!(part)
+function _ring_radial_adjoint!(part, table)
     for (i, rows) in enumerate(part.blocks)
         isempty(rows) && continue
         buffer = _ring_buffer(part, rows)
-        mul!(buffer, transpose(view(part.values, :, eachindex(rows), i)), view(part.angular, :, :, i))
+        mul!(buffer, transpose(view(table, :, eachindex(rows), i)), view(part.angular, :, :, i))
         view(part.section, rows, :) .= buffer
     end
 end
@@ -401,24 +423,28 @@ end
 
 function analyze!(a, p::SolidTorusPlan, u)
     _check_sizes(p, u, a)
+    return _ring_analyze!(a, p, u, :values)
+end
+function _ring_analyze!(a, p, u, table, wave = :wave)
     p.grid .= u
     mul!(p.fourier, p.rfft, p.grid)
     spectrum = PermutedDimsArray(view(p.fourier, :, :, 1:(p.domain.K + 1)), (1, 3, 2))
     view(p.packed, :, 1, :, :) .= p.weight .* real.(spectrum)
     view(p.packed, :, 2, :, :) .= p.weight .* imag.(spectrum)
     for part in p.parts
-        mul!(_ring_angular(part), _ring_packed(p), part.wave)
-        _ring_radial_adjoint!(part)
+        mul!(_ring_angular(part), _ring_packed(p), getfield(part, wave))
+        _ring_radial_adjoint!(part, getfield(part, table))
         _ring_apply!(part.modal, part.modes, part.section, p.threaded; adjoint = true)
     end
     return _ring_unpack!(a, p)
 end
 
-# Grid values of the section fields in `p.packed`.
-function _ring_to_grid!(u, p::SolidTorusPlan{T}) where {T}
+# Grid values of the section fields in `p.packed`, each times `factor` of its wavenumber.
+function _ring_to_grid!(u, p::SolidTorusPlan{T}, factor = nothing) where {T}
     fill!(p.fourier, 0)
     spectrum = PermutedDimsArray(view(p.fourier, :, :, 1:(p.domain.K + 1)), (1, 3, 2))
     spectrum .= T(1 / sqrt(2π)) .* complex.(view(p.packed, :, 1, :, :), view(p.packed, :, 2, :, :))
+    factor === nothing || (spectrum .*= factor)
     mul!(p.grid, p.brfft, p.fourier)
     u .= p.grid
     return u
@@ -454,104 +480,91 @@ function gradient(p::SolidTorusPlan{T}, a) where {T}
 end
 
 """
-    evaluate(p::SolidTorusPlan, a, X, Y, Z)
+    divergence(p::SolidTorusPlan, v; noflux = false)
 
-Values of the modes with coefficients `a` at Cartesian points of the closed ring, on the
-host. With `h_side = Inf` they vanish on the wall, see `wall_lift`.
+Coefficients of the projection of `div v`, for `v` on the grid in the frame of `gradient`, in the
+weak form of `divergence(p::BallPlan, v)`.
 """
-function evaluate(p::SolidTorusPlan{T}, a, X::AbstractArray, Y::AbstractArray, Z::AbstractArray) where {T}
-    (; N, K, major_radius, radius) = p.domain
+function divergence(p::SolidTorusPlan{T}, v::NTuple{3, AbstractArray}; noflux::Bool = false) where {T}
+    d, component = p.domain, similar(p.dφ)
+    out = p.dφ .* _ring_analyze!(component, p, v[3] ./ (T(d.major_radius) .* p.h), :values)
+    out .-= _ring_analyze!(component, p, v[1], :dr)
+    out .-= _ring_analyze!(component, p, v[2], :dθ, :turn)
+    if !noflux && isfinite(d.h_side)
+        out .+= T(d.heat_capacity) .* _ring_inflow!(component, p, copyto!(p.wall_grid, view(v[1], d.nr, :, :)))
+    end
+    return out
+end
+
+function evaluate(p::SolidTorusPlan, a, X::AbstractArray, Y::AbstractArray, Z::AbstractArray)
     a = Array(a)
+    return _evaluate_ring(p, X, Y, Z) do part, (modes, _)
+        eigenvectors = Array(part.modes)
+        modes * reduce(hcat, [eigenvectors[:, :, k] * a[part.range, k] for k in axes(a, 2)])
+    end
+end
+function _evaluate_lift(p::SolidTorusPlan, walls, points)
+    _ring_wall_data!(p, _face_data!(p.wall_grid, p, :side, walls.side))
+    scale = p.domain.radius * sqrt(p.domain.major_radius)
+    return _evaluate_ring(p, points...) do part, (modes, harmonics)
+        lift, G = Array(part.lift), Array(part.wall_data)
+        g = complex.(G[:, 1:2:end], G[:, 2:2:end])
+        modes * reduce(hcat, [lift[:, :, k] * g[:, k] for k in axes(g, 2)]) .+ scale .* (harmonics * g)
+    end
+end
+
+# `section(part, (modes, harmonics))` gives values (points, K+1) from tables of those functions at the points.
+function _evaluate_ring(section, p::SolidTorusPlan{T}, X, Y, Z) where {T}
+    (; N, K, major_radius, radius) = p.domain
     x, y, φ = vec(hypot.(X, Y)) .- major_radius, vec(Float64.(Z)), vec(atan.(Y, X))
     ρ, θ = hypot.(x, y) ./ radius, atan.(y, x)
     total = zeros(ComplexF64, length(ρ), K + 1)
     for (parity, part) in enumerate(p.parts)
-        modes = Array(part.modes)
-        c = reduce(hcat, [modes[:, :, k] * a[part.range, k] for k in 1:(K + 1)])
-        total .+= _ring_section(p.disc, N, parity, ρ, θ)[1][1] * c
+        total .+= section(part, first.(_ring_section(p.disc, N, parity, ρ, θ)))
     end
     waves = [(k == 0 ? 1 : 2) * cis(k * angle) for angle in φ, k in 0:K]
     return reshape(T.(vec(sum(real.(total .* waves); dims = 2)) ./ (radius * sqrt(2π * major_radius))), size(Z))
 end
 
-function _ring_data(p, g)
-    dims = gridsize(p)[2:3]
-    g isa Number && return fill!(similar(p.grid, dims), g)
-    size(g) == dims || throw(DimensionMismatch("wall data must have size $dims"))
-    return g
+# Integrals of the data in `p.wall_grid` against cos(mθ) or sin(mθ) and the wavenumbers, in `part.wall_data`.
+function _ring_wall_data!(p, data)
+    mul!(p.wall_spectrum, data, p.toroidal_adjoint)
+    foreach(part -> mul!(part.wall_data, part.wall_adjoint, p.wall_spectrum), p.parts)
 end
-
-"""
-    wall_load(p::SolidTorusPlan; side = nothing, flux = nothing)
-
-Coefficients of the forcing by wall data: `∂t a = λ a + wall_load`. `side` is the far-side
-temperature `g` (the temperature itself for `h_side = Inf`) and `flux` a heat flow `q` INTO
-the ring per area, each a number or an array of size `(nθ, nφ)`.
-"""
-function wall_load(p::SolidTorusPlan{T}; side = nothing, flux = nothing) where {T}
-    h = p.domain.h_side
-    isinf(h) && flux !== nothing && throw(ArgumentError("a wall with fixed temperature takes no flux"))
-    b = fill!(similar(p.fourier, coeffsize(p)), 0)
-    side === flux === nothing && return b
-    inflow = isinf(h) ? _ring_data(p, side) :
-        (side === nothing ? false : T(h) .* _ring_data(p, side)) .+ (flux === nothing ? false : _ring_data(p, flux))
-    G = inflow * p.toroidal_adjoint
-    foreach(part -> _ring_apply!(part.modal, part.load, part.wall_adjoint * G, false), p.parts)
+# Forcing by the heat flow per area into the ring, or by the temperature if `h_side = Inf`.
+function _ring_inflow!(b, p, data)
+    _ring_wall_data!(p, data)
+    foreach(part -> _ring_apply!(part.modal, part.load, part.wall_data, false), p.parts)
     return _ring_unpack!(b, p)
 end
+function _add_wall_load!(b, p::SolidTorusPlan{T}, face, g) where {T}
+    data = _face_data!(p.wall_grid, p, face, g)
+    isfinite(p.domain.h_side) && (data .*= T(p.domain.k_r))
+    return _ring_inflow!(b, p, data)      # the only face
+end
 
-"`wall_source(p::SolidTorusPlan; side, flux)`: grid field whose coefficients are `wall_load`, for use in `nonlinear!`."
-wall_source(p::SolidTorusPlan; walls...) = synthesize(p, wall_load(p; walls...))
-
-"`wall_lift(p::SolidTorusPlan; side)`: grid values of the part of `T` that carries fixed wall temperatures, `T = synthesize(p, a) + wall_lift(p; side)`. Zero for finite `h_side`."
-function wall_lift(p::SolidTorusPlan; side = nothing, flux = nothing)
-    isinf(p.domain.h_side) && flux !== nothing && throw(ArgumentError("a wall with fixed temperature takes no flux"))
-    u = fill!(similar(p.grid), 0)
-    isinf(p.domain.h_side) && side !== nothing || return u
-    G = _ring_data(p, side) * p.toroidal_adjoint
+function _ring_lift!(u, p, table, harmonics, wave = :wave, factor = nothing)
     fill!(p.packed, 0)
     for part in p.parts
-        data = part.wall_adjoint * G
+        data = part.wall_data
         _ring_apply!(part.section, part.lift, data, false)
-        _ring_radial!(part, part.values)
-        part.angular .+= part.harmonics .* reshape(permutedims(data), 1, size(data, 2), :)
-        mul!(_ring_packed(p), _ring_angular(part), transpose(part.wave), true, true)
+        _ring_radial!(part, getfield(part, table))
+        part.angular .+= getfield(part, harmonics) .* reshape(permutedims(data), 1, size(data, 2), :)
+        mul!(_ring_packed(p), _ring_angular(part), transpose(getfield(part, wave)), true, true)
     end
-    return _ring_to_grid!(u, p)
+    return _ring_to_grid!(u, p, factor)
+end
+function _wall_lift!(w, p::SolidTorusPlan, walls)
+    _ring_wall_data!(p, _face_data!(p.wall_grid, p, :side, walls.side))
+    return _ring_lift!(w, p, :values, :harmonics)
+end
+function _wall_lift_gradient!((vr, vθ, vφ), p::SolidTorusPlan{T}, walls) where {T}
+    _ring_wall_data!(p, _face_data!(p.wall_grid, p, :side, walls.side))
+    _ring_lift!(vr, p, :dr, :harmonics_dr)
+    _ring_lift!(vθ, p, :dθ, :harmonics_dθ, :turn)
+    _ring_lift!(vφ, p, :values, :harmonics, :wave, view(p.dφ, 1:1, :))
+    vφ ./= T(p.domain.major_radius) .* p.h
+    return nothing
 end
 
-"""
-    solve_poisson(p::SolidTorusPlan, f; side = nothing, flux = nothing, shift = 0)
-
-Solution of `𝓛T - shift T = f`, `𝓛` the conduction operator over the heat capacity, with
-wall data as in `wall_load`. The steady temperature for a heat source `q` is
-`solve_poisson(p, -q ./ c)`. With an insulated wall and no shift the solution has zero mean,
-and an imbalance between `f` and `flux` is dropped with a warning.
-"""
-function solve_poisson(p::SolidTorusPlan{T}, f; shift = 0, walls...) where {T}
-    λ, d = laplacian_eigenvalues(p), p.domain
-    a = analyze(p, f)
-    isempty(walls) || (a .-= wall_load(p; walls...))
-    if d.h_side == 0 && shift == 0
-        excess = real(sum(view(a, 1:1, 1:1)))
-        abs(excess) > sqrt(eps(T)) * sqrt(sum(abs2, a)) &&
-            @warn "solve_poisson: source and wall flux do not balance; the mean is ignored" mean = excess / sqrt(2π^2 * d.radius^2 * d.major_radius)
-    end
-    _divide_shifted!(a, λ, shift)
-    u = synthesize(p, a)
-    isinf(d.h_side) && !isempty(walls) && (u .+= wall_lift(p; walls...))
-    return u
-end
-
-"""
-    solid_torus_problem(p; source! = nothing, side = nothing, flux = nothing, params = nothing)
-
-`SpectralProblem` for heat conduction in the ring, as `cylinder_problem`: `side` and `flux`
-are as in `wall_load` or functions of time, and `source!(q, T, ctx, params, t)` writes the heat
-source per volume. For `h_side = Inf` add `wall_lift` to the fields that `solve` returns.
-"""
-function solid_torus_problem(p::SolidTorusPlan; source! = nothing, side = nothing, flux = nothing, params = nothing)
-    walls(t) = (; side = _wall_data(side, t), flux = _wall_data(flux, t))
-    return _conduction_problem(p, walls, source!, params;
-        driven = !(side === flux === nothing), lifted = side !== nothing && isinf(p.domain.h_side))
-end
+solve_poisson(p::SolidTorusPlan, f; shift = 0) = solve_poisson(p, f, (;); shift)

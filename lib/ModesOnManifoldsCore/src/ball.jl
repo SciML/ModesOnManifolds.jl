@@ -25,7 +25,7 @@
 export BallDomain
 export MappedBall, solid_laplacian, solid_gradient, solid_integrate, solid_poisson, solid_problem, solid_imex, solid_second_order
 
-struct BallDomain <: AbstractSpectralDomain
+struct BallDomain <: AbstractBallDomain
     sphere::SphereDomain
     degree::Int
     nr::Int
@@ -49,7 +49,7 @@ function BallDomain(L::Integer; boundary = :dirichlet, degree::Integer = L, over
     return BallDomain(SphereDomain(L; oversample), degree, nr, _robin_coefficient(boundary))
 end
 
-struct BallPlan{Fast, T, S, A, C, G, V} <: AbstractBallPlan
+struct BallPlan{Fast, T, S, A, C, G, V, W} <: AbstractBallPlan
     domain::BallDomain
     spheres::Vector{S}        # one per task: same tables, private scratch
     values::A                 # (L+1, nr, N): R_ln(r_k)
@@ -67,7 +67,16 @@ struct BallPlan{Fast, T, S, A, C, G, V} <: AbstractBallPlan
     r::A
     quadrature::A
     radii::V                  # host copy of r
+    wall_load::A              # (L+1, 1, N), see walls.jl
+    lift::A                   # (L+1, nr, 1): radial part of the lift, no entries for finite α
+    lift_derivatives::A
+    wall_grid::W              # (nlat, nlon) scratch
+    wall_coefficients::C      # (L+1, L+1, 1) scratch
 end
+
+coordinates(::BallDomain) = (θ = :polar, φ = :periodic, r = :radial)
+frame(::BallDomain) = (θ = (2, (θ, φ, r) -> r), φ = (3, (θ, φ, r) -> r * sin(θ)), r = (1, _unit_scale))
+_to_cartesian(::BallDomain, θ, φ, r) = (r .* sin.(θ) .* cos.(φ), r .* sin.(θ) .* sin.(φ), r .* cos.(θ) .* one.(φ))
 
 gridsize(p::BallPlan) = (gridsize(p.spheres[1])..., p.domain.nr)
 coeffsize(p::BallPlan) = size(p.eigenvalues)
@@ -78,8 +87,7 @@ nodes(p::BallPlan) = (p.θ, p.φ, p.r)
 quadrature_weights(p::BallPlan) = p.quadrature
 
 function cartesian_nodes(p::BallPlan)
-    θ, φ, r = nodes(p)
-    return r .* sin.(θ) .* cos.(φ), r .* sin.(θ) .* sin.(φ), r .* cos.(θ) .* one.(φ)
+    return _to_cartesian(p.domain, nodes(p)...)
 end
 
 function _twin(p)
@@ -110,12 +118,14 @@ function plan(
     V, dV = zeros(L + 1, nr, N), zeros(L + 1, nr, N)
     λ = zeros(L + 1, L + 1, N)
     dφ = zeros(ComplexF64, L + 1, L + 1, N)
+    walls = _ball_wall_tables(L, nr, N, α)
     Threads.@threads for l in 0:L
         eigenvalues, X = _radial_modes(3, l, degree, α)
         P, dP = _radial_polynomials(3, l, degree, r)
         n = eachindex(eigenvalues)
         V[l + 1, :, n] = P * X
         dV[l + 1, :, n] = dP * X
+        _set_wall_tables!(walls, 3, l, α, eigenvalues, X, P, dP)
         λ[l + 1, 1:(l + 1), n] .= eigenvalues'
         dφ[l + 1, 1:(l + 1), n] .= im .* (0:l)
     end
@@ -131,8 +141,9 @@ function plan(
         d, spheres, backend(V), backend(dV), adjoint_table(V), adjoint_table(dV), backend(V[:, nr:nr, :]),
         zeroed(L + 1, L + 1, nr), zeroed(L + 1, L + 1, N), backend(λ), ArrayType(Complex{T}.(dφ)),
         ArrayType(reshape(T.(0:L), :, 1)), θ, φ, radius, quadrature, T.(r),
+        map(backend, values(walls))..., ArrayType(zeros(T, gridsize(sphere))), zeroed(L + 1, L + 1, 1),
     )
-    types = (typeof(sphere), typeof(fields[3]), typeof(fields[8]), typeof(fields[12]), typeof(fields[17]))
+    types = (typeof(sphere), typeof(fields[3]), typeof(fields[8]), typeof(fields[12]), typeof(fields[17]), typeof(fields[21]))
     return BallPlan{fast, T, types...}(fields...)
 end
 
@@ -208,9 +219,13 @@ analyze(p::BallPlan, u)
 "`gradient(p::BallPlan, a)`: grid components in the orthonormal frame `(e_r, e_θ, e_φ)`."
 function gradient(p::BallPlan{Fast, T}, a) where {Fast, T}
     grid() = similar(a, T, gridsize(p))
-    vr, vθ, vφ = grid(), grid(), grid()
-    _synthesize_radial!(vr, p, p.derivatives, a)
-    _radial!(p.shells, p, p.values, a)
+    return _ball_gradient!((grid(), grid(), grid()), p, p.values, p.derivatives, a)
+end
+
+# The gradient for any table of radial functions, that of the modes or of the lift.
+function _ball_gradient!((vr, vθ, vφ), p::BallPlan, table, derivatives, a)
+    _synthesize_radial!(vr, p, derivatives, a)
+    _radial!(p.shells, p, table, a)
     _foreach_shell(p) do s, k
         gθ, gφ = gradient(s, _shell(p.shells, k))
         _shell(vθ, k) .= gθ ./ p.radii[k]
@@ -239,6 +254,9 @@ function divergence(p::BallPlan, v::NTuple{3, AbstractArray}; noflux::Bool = fal
     return out
 end
 
+_wall_lift!(w, p::BallPlan, walls) = _synthesize_radial!(w, p, p.lift, _wall_coefficients!(p, walls.wall))
+_wall_lift_gradient!(v, p::BallPlan, walls) = _ball_gradient!(v, p, p.lift, p.lift_derivatives, _wall_coefficients!(p, walls.wall))
+
 _sphere(p::BallPlan) = p.spheres[1]
 _ball_volume(p::BallPlan{Fast, T}) where {Fast, T} = T(4π / 3)
 _wall_area(p::BallPlan{Fast, T}) where {Fast, T} = T(4π)
@@ -251,20 +269,16 @@ function _solid_harmonics(p::BallPlan{Fast, T}, b) where {Fast, T}
     return w
 end
 
-"""
-    evaluate(p::BallPlan, a, x, y, z)
-
-Values of the expansion `a` at points of the closed ball, on the host.
-"""
-function evaluate(p::BallPlan{Fast, T}, a, x::AbstractArray, y::AbstractArray, z::AbstractArray) where {Fast, T}
+# Values of the expansion `a` in the radial functions `columns` at points of the closed ball, on the host.
+function _evaluate_ball(p::BallPlan{Fast, T}, columns, a, (x, y, z)) where {Fast, T}
     (; degree, α) = p.domain
     a = Array(a)
     points = [Float64.((x[i], y[i], z[i])) for i in eachindex(x, y, z)]
     r = vec([hypot(q...) for q in points])
     shells = zeros(ComplexF64, size(a, 1), size(a, 2), length(r))
     for l in 0:(size(a, 1) - 1)
-        eigenvalues, X = _radial_modes(3, l, degree, α)
-        shells[l + 1, :, :] = transpose(_radial_polynomials(3, l, degree, r)[1] * X * transpose(a[l + 1, :, eachindex(eigenvalues)]))
+        X = columns(3, l, degree, α)
+        shells[l + 1, :, :] = transpose(_radial_polynomials(3, l, degree, r)[1] * X * transpose(a[l + 1, :, axes(X, 2)]))
     end
     sphere = p.spheres[1]
     value(k, q) = T(only(evaluate(sphere, _shell(shells, k), [q[1]], [q[2]], [q[3]])))

@@ -139,16 +139,18 @@ Wrapper for the `nonlinear!` of a [`SpectralProblem`](@ref) that works on coeffi
 `f!(dA, A, ctx, params, t)` adds to the `nfields` coefficient arrays `dA` (zeroed on
 entry) given those of the state, `A`. Terms that are projected or differentiated after
 the pointwise products need no extra transforms this way. `ctx.plan` is the plan;
-`ctx.U` and `ctx.dU` are `nfields` grid arrays each, free for use as scratch.
+`ctx.U` and `ctx.dU` are `nfields` grid arrays each, free for use as scratch. With wall data
+`A` is without `wall_lift`, and `ctx.walls` are the data.
 """
 struct CoefficientTerm{F}
     f!::F
 end
 
-function nonlinear_term!(out, s::ETDStepper{<:Any,<:SpectralProblem{NF,<:Any,<:Any,<:CoefficientTerm}}, v, t) where {NF}
-    prob = s.problem
+function _nonlinear_term!(out, prob::SpectralProblem{NF,<:Any,<:Any,<:CoefficientTerm}, U, dU, walls, v, params, t) where {NF}
+    ctx = (; prob.plan, U, dU)
+    walls === nothing || (ctx = (; ctx..., walls = _wall_data_at(prob, params, t)))
     fill!(out, 0)
-    prob.nonlinear!.f!(fields(out, Val(NF)), fields(v, Val(NF)), (; prob.plan, s.U, s.dU), prob.params, t)
+    prob.nonlinear!.f!(fields(out, Val(NF)), fields(v, Val(NF)), ctx, params, t)
     return out
 end
 

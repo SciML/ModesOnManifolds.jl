@@ -34,7 +34,7 @@ struct SpectralSystem
 end
 
 operator_name(m, c) = (m[1] == 0 ? "" : "Δ^$(m[1]) ") *
-    join("∂_$(c.coordinates[c.periodic ? j : c.dimension])^$(m[j+1]) " for j in 1:length(m)-1 if m[j+1] > 0)
+    join("∂_$(c.coordinates[c.periodic ? j : c.symmetry])^$(m[j+1]) " for j in 1:length(m)-1 if m[j+1] > 0)
 
 function Base.show(io::IO, sys::SpectralSystem)
     c = sys.compiler
@@ -47,7 +47,7 @@ function Base.show(io::IO, sys::SpectralSystem)
         haskey(sys.initial, row) && print(io, ",   initially ", sys.initial[row])
     end
     isempty(c.primitives) ||
-        print(io, "\n  with ", join(("$s = $(p.kind) $(p.monomial) of $(p.source isa Int ? sys.names[p.source] : p.source.expression)"
+        print(io, "\n  with ", join(("$s = $(p.kind) $(p.monomial) of $(p.source isa Int ? sys.names[p.source] : join(expressions(p.source), ", "))"
             for (p, s) in c.primitives), ", "))
 end
 
@@ -67,13 +67,14 @@ struct SpectralPDEProblem <: SciMLBase.AbstractPDEProblem
     p::Any                # vector of parameter values, `NullParameters` without any
     plan::AbstractSpectralPlan
     surface::Any
-    domain::ClosedDomain
+    domain::SpatialDomain
     time::Any
     coordinates::Vector{Any}
     names::Vector{Any}
     oversample::Float64
     exact::Dict{Tuple{Int,Int},Dict{Monomial,Float64}}
     steady::Any
+    walls::Any            # `WallData`, or `nothing` without data on a wall
     metadata::SpectralMetadata
     parameters::Vector{Any}
     template::Any         # what does not depend on `u0`, `tspan` or `p`
@@ -94,7 +95,8 @@ function parameter_vector(prob, p)
         q = copy(old)
         for (name, value) in (p isa Pair ? (p,) : p)
             i = findfirst(x -> isequal(x, unwrap(name)), prob.parameters)
-            i === nothing && fail("`$name` is not a live parameter of this problem; these are: $(join(prob.parameters, ", "))")
+            i === nothing && fail("`$name` is not a live parameter of this problem; these are: $(join(prob.parameters, ", ")). " *
+                "Exponents and the coefficients of wall conditions (`h`) are compiled in: change them with a new `discretize`")
             q[i] = value
         end
         return q
@@ -122,22 +124,25 @@ function SciMLBase.remake(prob::SpectralPDEProblem; u0 = nothing, tspan = prob.t
     return instantiate(prob.template, q, Float64.(Tuple(tspan)), u0)
 end
 
-function coordinate_arrays(p, domain, surface, n)
+function coordinate_arrays(p, domain, surface, variables)
+    n = length(variables)
+    cartesian = domain isa WalledDomain && iscartesian(domain, variables)
     model = model_of(domain)
+    domain isa WalledDomain && return cartesian ? cartesian_nodes(p) : nodes(p)
     n == length(nodes(p)) && return nodes(p)
     domain isa CurvedSurface && return surface.positions
     model isa RoundSphere && return cartesian_nodes(p)
     fail("$n coordinates do not fit this domain")
 end
 
-function choose_oversample(disc, c, expressions)
+function choose_oversample(disc, c, terms)
     disc.oversample === :auto || return Float64(disc.oversample)
     placeholders = [unwrap(s) for (_, s) in c.primitives]
     # what is evaluated and transformed on the way counts as much as the result
-    expressions = [expressions; [prim.source.expression for (prim, _) in c.primitives if prim.source isa Auxiliary]]
-    degrees = [degree(ex, placeholders, c.coordinates) for ex in expressions]
+    terms = [terms; reduce(vcat, (expressions(prim.source) for (prim, _) in c.primitives); init = Num[])]
+    degrees = [degree(ex, placeholders, c.coordinates) for ex in terms]
     if any(isnothing, degrees)
-        @warn "the pointwise part is not polynomial, so aliasing cannot be removed exactly; using oversample = 2" terms = expressions[findall(isnothing, degrees)]
+        @warn "the pointwise part is not polynomial, so aliasing cannot be removed exactly; using oversample = 2" terms = terms[findall(isnothing, degrees)]
         return 2.0
     end
     p = maximum(degrees; init = 0)
@@ -146,14 +151,20 @@ function choose_oversample(disc, c, expressions)
     return max(1.0, (p + 1) / 2)
 end
 
-function make_plan(disc, oversample)
+function make_plan(disc, c, oversample)
     domain = disc.domain
+    if domain isa WalledDomain
+        walled = with_walls(core_domain(domain, disc.resolution; oversample); wall_coefficients(c.walls)...)
+        return plan(walled, disc.arraytype, disc.precision; disc.plan_kwargs...)
+    end
     model = model_of(domain)
     spectral = if model isa RoundSphere
-        model.n == 2 ? SphereDomain(disc.L; oversample) : HypersphereDomain(model.n, disc.L; oversample)
+        (; L) = disc.resolution
+        model.n == 2 ? SphereDomain(L; oversample) : HypersphereDomain(model.n, L; oversample)
     else
         d = size(model.lattice, 1)
-        n = disc.n isa Integer ? ntuple(_ -> Int(disc.n), d) : Tuple(Int.(disc.n))
+        (; n) = disc.resolution
+        n = n isa Integer ? ntuple(_ -> Int(n), d) : Tuple(Int.(n))
         length(n) == d || fail("n must have $d entries")
         # Round the grid up so that `n` modes per direction survive the dealiasing filter.
         m = oversample == 1 ? n : map(k -> 2 * nextprod((2, 3, 5), ceil(Int, oversample * k / 2)), n)
@@ -188,7 +199,7 @@ evaluate_operators(exact, parameters, q) = Dict(k => Dict(m => coefficient_value
     for (m, v) in operator) for (k, operator) in exact)
 
 # Sum of the multipliers of one matrix entry.
-function operator_symbol(p, domain, operator)
+function entry_symbol(p, domain, operator)
     λ = laplacian_eigenvalues(p)
     out = fill!(similar(λ, Complex{eltype(λ)}), 0)
     for (m, v) in operator
@@ -198,31 +209,37 @@ function operator_symbol(p, domain, operator)
 end
 
 function linear_symbol(p, domain, exact, NF)
-    entries = Dict(k => operator_symbol(p, domain, op) for (k, op) in exact)
+    entries = Dict(k => entry_symbol(p, domain, op) for (k, op) in exact)
     entry(i, j) = get(entries, (i, j), 0)
     L = all(k -> k[1] == k[2], keys(entries)) ?
         ntuple(i -> entry(i, i), NF) : ntuple(i -> ntuple(j -> entry(i, j), NF), NF)
     return (λ, ds, params) -> L
 end
 
-function solve_mode(p, domain, operator, g)
-    s = operator_symbol(p, domain, operator)
+const diffusion_monomial = (1, 0)     # Δ on a domain with walls
+
+add_lift!(u, p, walls) = isempty(walls) ? u : (u .+= wall_lift(p, walls))
+walls_of(prob, i, t) = prob.walls === nothing ? (;) : prob.walls(prob.p, t)[i]
+
+function solve_mode(p, domain, operator, g, walls)
+    s = entry_symbol(p, domain, operator)
     b = analyze(p, g)
+    isempty(walls) || (b .+= get(operator, diffusion_monomial, 0) .* wall_load(p, walls))
     scale = maximum(abs, b)
     dropped = maximum(abs.(b) .* (s .== 0))
     dropped > sqrt(eps(real(eltype(b)))) * scale &&
         @warn "steady solve: the source has a component in the null space of the operator (e.g. a non-zero mean for Poisson), which is ignored" dropped
     b .= ifelse.(s .== 0, zero(eltype(b)), .-b ./ s)
-    return synthesize(p, b)
+    return add_lift!(synthesize(p, b), p, walls)
 end
 
 # Plan, surface and the coordinate symbols that kernels read.
 function build_grid(disc, c, expressions)
     domain = disc.domain
     oversample = choose_oversample(disc, c, expressions)
-    p = make_plan(disc, oversample)
+    p = make_plan(disc, c, oversample)
     surface = c.geometry === :surface ? ParametricSurface(p, domain.embedding(p)...) : nothing
-    arrays = coordinate_arrays(p, domain, surface, length(c.coordinates))
+    arrays = coordinate_arrays(p, domain, surface, c.coordinates)
     return (; p, surface, arrays, oversample)
 end
 
@@ -245,6 +262,7 @@ struct Template{S,P,F,A,N,K<:Tuple}
     arrays::A
     nonlinear!::N
     kernels::K            # initial values, or the sources of a steady problem
+    walls::Any
     oversample::Float64
     parametric_initial::Bool
 end
@@ -257,7 +275,7 @@ function Template(sys::SpectralSystem)
     nonlinear! = !evolving || isempty(sys.pointwise) ? nothing :
         build_pointwise(c, p, disc.domain, sort!(collect(sys.pointwise); by = first), arrays)
     kernels = Tuple(grid_kernels(c, arrays, on_each))
-    return Template(sys, p, surface, arrays, nonlinear!, kernels, oversample,
+    return Template(sys, p, surface, arrays, nonlinear!, kernels, wall_data(c, p), oversample,
         !all(ex -> parameter_free(c, ex), on_each))
 end
 
@@ -277,20 +295,21 @@ function instantiate(b::Template, q, tspan, u0)
         steady = (; g = map(k -> on_grid(p, k, q), collect(b.kernels)),
             operators = [exact[(i, i)] for i in eachindex(c.calls)])
         return SpectralPDEProblem(nothing, nothing, (), nothing, q, common..., nothing, c.coordinates, sys.names,
-            b.oversample, exact, steady, sys.metadata, c.parameters, b)
+            b.oversample, exact, steady, b.walls, sys.metadata, c.parameters, b)
     end
     NF = length(sys.names)
     initial = u0 === nothing ? map(k -> on_grid(p, k, q), b.kernels) : to_grid(p, u0)
     u0 === nothing && (u0 = to_coefficients(p, initial))
     nonlinear! = b.nonlinear!
+    coefficient(row, j, m) = get(get(exact, (row, j), Dict{Monomial,Float64}()), m, 0.0)
     core = if c.geometry === :surface
-        coefficient(row, j, m) = get(get(exact, (row, j), Dict{Monomial,Float64}()), m, 0.0)
         surface_problem(surface, NF; reaction! = nonlinear!, params = q,
             diffusion = [coefficient(i, j, unit(c, 1)) for i in 1:NF, j in 1:NF],
             linear = [coefficient(i, j, unit(c, 0)) for i in 1:NF, j in 1:NF])
     else
-        SpectralProblem(p, NF; symbol = linear_symbol(p, disc.domain, exact, NF), nonlinear!, params = q)
+        SpectralProblem(p, NF; symbol = linear_symbol(p, disc.domain, exact, NF), nonlinear!, params = q,
+            (b.walls === nothing ? (;) : (; b.walls, diffusion = [coefficient(i, j, unit(c, 1)) for i in 1:NF, j in 1:NF]))...)
     end
     return SpectralPDEProblem(core, u0, initial, tspan, q, common..., c.time, c.coordinates, sys.names,
-        b.oversample, exact, nothing, sys.metadata, c.parameters, b)
+        b.oversample, exact, nothing, b.walls, sys.metadata, c.parameters, b)
 end

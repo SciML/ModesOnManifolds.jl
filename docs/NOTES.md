@@ -20,6 +20,8 @@
 
 ## Order reduction at walls (2026-12-30)
 
+This section is about sources and lifts in the explicit part. For wall data given as `walls` see "Wall data" below.
+
 `SpectralETDRK4` (the Cox–Matthews scheme) has order 4 at a Dirichlet wall only if the wall value `g(t)`
 of the explicit term does not change in time. This is the classical stiff order reduction of exponential
 Runge–Kutta methods. Hochbruck and Ostermann, "Explicit exponential Runge–Kutta methods for semilinear
@@ -102,6 +104,38 @@ the final code, 2026-12-30) and `cost.jl`:
   the skewness.
 - Cost: 1 to 8% more time per step (4 threads, machine loaded). One more weight array (7 instead of 6), no more φ
   evaluations and no more work arrays: 6 to 10% more memory in the stepper.
+
+## Wall data (2026-12-30)
+
+One convention for the ball, the hyperball, the cylinder, the solid torus and the annulus: `∂u/∂n + h u = g`, or
+`u = g` for `h = Inf`, with `h` per face in the domain (`wall_faces`, `with_walls`) and data as `(; face = g)`.
+The keyword methods of the cylinder keep their own meaning, a far-side temperature: `g = h T∞`.
+
+- `u = synthesize(p, a) + wall_lift(p, g)` and `analyze(p, 𝓛u) = λ a + wall_load(p, g)`. The lift is the polynomial
+  with trace `g` that is orthogonal to all modes, so `∂g/∂t` drops out of the equation for `a` and
+  `analyze(p, u)` is the state. It falls from `g` to zero in a layer of `O(1/N²)`, and its gradient is large there:
+  only the sum with the modes means anything.
+- On the ball `r^l` is orthogonal to all bubbles but the first, so the lift of degree `l` is `r^l - Σ o_n R_n` and its load
+  `-λ_n o_n`, with `o_n` a single entry of each mode.
+- This holds for the plan's operator applied once. `Δ(Δu)` needs a second wall condition and is not covered.
+- **Time.** In the explicit part the load would cost the exponential schemes their order (a one-dimensional
+  model gave 2.3 to 3.5). `SpectralProblem(...; walls)` therefore integrates it exactly for the cubic through
+  its values at `t`, `t + h/4`, `t + h/2` and `t + h`, apart from the scheme.
+
+Measured orders at `t = 1` on the five domains, with moving flux, Robin (`h = 1.7`), fixed and mixed walls, 20 to 160
+steps. Left out are steps whose error is near the error in space, 1e-7 on the 4-ball and 5e-9 on the solid torus:
+
+| Explicit term | `SpectralETDRK4` | `SpectralETDRK4K` | `SpectralBDF(4)` |
+|---|---|---|---|
+| none | 4.0 | the same scheme | 4.0 |
+| `2(u - u³)` and a source | 3.8 to 4.1 for flux and Robin walls, 2.4 to 4.0 with a fixed wall | 3.8 to 4.1 | 3.8 to 4.1 |
+| `-u ∂u` and a source | 2.0 to 3.1 | 2.5 to 4.1 | 3.9 to 4.1 |
+
+For the reaction with 40 steps `SpectralBDF(4)` had errors 8 to 300 times those of Krogstad's scheme, at a
+quarter of the evaluations. With `u ∂u` its order does not fall. For explicit rotation of a ball (`L = 12`, `κ = 1e-2`,
+`1e-3`, `1e-4`, 10000 steps) it was stable for `dt L` up to 0.6 in all three cases, `SpectralETDRK4K` up to 3.2.
+
+Tests: `lib/ModesOnManifoldsCore/test/test_walls.jl`.
 
 ## Radial basis
 

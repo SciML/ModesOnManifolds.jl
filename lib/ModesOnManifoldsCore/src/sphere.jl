@@ -69,12 +69,14 @@ coeffsize(p::SpherePlan) = (p.domain.L + 1, p.domain.L + 1)
 laplacian_eigenvalues(p::SpherePlan) = p.eigenvalues
 derivative_symbols(p::SpherePlan) = (; ∂φ = p.dφ)
 nodes(p::SpherePlan) = (p.θ, p.φ)
+coordinates(::SphereDomain) = (θ = :polar, φ = :periodic)
+frame(::SphereDomain) = (θ = (1, _unit_scale), φ = (2, (θ, φ) -> sin(θ)))
+_to_cartesian(::SphereDomain, θ, φ) = (sin.(θ) .* cos.(φ), sin.(θ) .* sin.(φ), cos.(θ) .* one.(φ))
 quadrature_weights(p::SpherePlan) = p.quadrature
 
 "`cartesian_nodes(p)`: `(x, y, z)` grid arrays of the unit-sphere points."
 function cartesian_nodes(p::SpherePlan)
-    θ, φ = nodes(p)
-    return sin.(θ) .* cos.(φ), sin.(θ) .* sin.(φ), cos.(θ) .* one.(φ)
+    return _to_cartesian(p.domain, nodes(p)...)
 end
 
 # Associated Legendre functions: forward recursion in degree for the fully

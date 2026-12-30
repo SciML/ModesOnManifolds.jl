@@ -1,6 +1,7 @@
 module ModesOnManifoldsCore
 
 include("interface.jl")
+include("walls.jl")
 include("fft_fftl.jl")
 include("torus.jl")
 include("sphere.jl")

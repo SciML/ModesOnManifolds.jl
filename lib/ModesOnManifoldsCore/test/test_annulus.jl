@@ -34,7 +34,7 @@ end
         p = plan(d, A)
         r, θ = nodes(p)
         f = source.(r, θ)
-        u = solve_poisson(p, f; inner = vec(exact.(0.7, θ)), outer = vec(flux.(1.6, θ)))
+        u = solve_poisson(p, f, (; inner = vec(exact.(0.7, θ)), outer = vec(flux.(1.6, θ))))
         @test Array(u) ≈ Array(exact.(r, θ)) rtol = 1.0e-10
         a = analyze(p, exact.(r, θ))
         @test Array(analyze(p, synthesize(p, a))) ≈ Array(a) rtol = 1.0e-10
@@ -45,7 +45,7 @@ end
     p = plan(AnnulusDomain(6, 24; r1 = 0.7, r2 = 1.6, h_inner = h1, h_outer = h2))
     r, θ = nodes(p)
     inner, outer = vec(h1 .* exact.(0.7, θ) .- flux.(0.7, θ)), vec(h2 .* exact.(1.6, θ) .+ flux.(1.6, θ))
-    @test solve_poisson(p, source.(r, θ) .- shift .* exact.(r, θ); inner, outer, shift) ≈ exact.(r, θ) rtol = 1.0e-10
+    @test solve_poisson(p, source.(r, θ) .- shift .* exact.(r, θ), (; inner, outer); shift) ≈ exact.(r, θ) rtol = 1.0e-10
     # Insulated walls keep constants; the slowest mode with zero walls is a Bessel cross product.
     @test maximum(laplacian_eigenvalues(plan(AnnulusDomain(3, 12)))) == 0
     λ = laplacian_eigenvalues(plan(AnnulusDomain(0, 24; r1 = 1, r2 = 2, h_inner = Inf, h_outer = Inf)))

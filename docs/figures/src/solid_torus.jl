@@ -16,7 +16,7 @@ println("grid ", gridsize(p), "  coefficients ", coeffsize(p))
 a = analyze(p, randn(Xoshiro(3), gridsize(p)...))
 a .*= exp.(3 .* laplacian_eigenvalues(p))                      # smooths the noise
 T0 = synthesize(p, a); T0 .-= integrate(p, T0) / integrate(p, one.(T0)); T0 .*= 0.5 / maximum(abs, T0)
-problem = solid_torus_problem(p; source! = (q, T, ctx, _, t) -> (q .= T .- T .^ 3))
+problem = SpectralProblem(p, 1; symbol = (λ, _, _) -> (λ,), nonlinear! = (dU, U, ctx, _, t) -> (dU[1] .= U[1] .- U[1] .^ 3))
 energy(T) = (g = gradient(p, analyze(p, T)); integrate(p, δ^2 / 2 .* (g[1] .^ 2 .+ g[2] .^ 2 .+ g[3] .^ 2) .+ (1 .- T .^ 2) .^ 2 ./ 4))
 sol = solve(problem, (T0,), (0.0, tf); dt = 0.1, saveat = 2.0)
 E = [energy(u[1]) for u in sol.u]

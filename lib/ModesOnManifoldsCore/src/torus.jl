@@ -28,6 +28,11 @@ end
 TorusDomain(lengths::NTuple{d,Real}, n::NTuple{d,Int}; kw...) where {d} =
     TorusDomain([i == j ? Float64(lengths[i]) : 0.0 for i in 1:d, j in 1:d], n; kw...)
 
+coordinates(::TorusDomain{d}) where {d} = NamedTuple(name => :periodic for name in _torus_names(d))
+frame(::TorusDomain{d}) where {d} = NamedTuple(name => (i, _unit_scale) for (i, name) in enumerate(_torus_names(d)))
+_torus_names(d) = ntuple(i -> i <= 3 ? (:x, :y, :z)[i] : Symbol(:x, i), d)
+_to_cartesian(::TorusDomain{d}, x::Vararg{Any, d}) where {d} = x
+
 # `grid` and `spec` are work arrays: FFT plans only accept arrays shaped like the
 # ones they were planned on, and the inverse transform overwrites its input. A
 # plan must therefore not be used from two tasks at once.
@@ -172,6 +177,13 @@ function wavenumbers(p::TorusPlan{d}; nyquist = false) where {d}
     dual = dual_basis(p.domain)
     k = ntuple(j -> combine(view(dual, j, :), m), Val(d))
     d > 3 ? k : map(kj -> broadcast!(identity, similar(p.eigenvalues), kj), k)
+end
+
+# Even powers keep the Nyquist index, as the eigenvalues do on rectangular lattices.
+function _derivative_power(p::TorusPlan, name, n)
+    iseven(n) && LinearAlgebra.isdiag(p.domain.lattice) || return p.symbols[Symbol(:∂, name)] .^ n
+    k = wavenumbers(p; nyquist = true)[findfirst(==(name), keys(coordinates(p)))]
+    return (.-k .^ 2) .^ (n ÷ 2)
 end
 
 # Matrix entries held by the largest intermediate of `evaluate`.

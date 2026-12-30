@@ -37,7 +37,7 @@
 using FastGaussQuadrature: gausslobatto, gaussradau
 using LinearAlgebra: Diagonal, Symmetric, diag, eigen, I, mul!
 
-export CylinderDomain, cylinder_problem, cylinder_imex, wall_load, wall_lift
+export CylinderDomain, cylinder_problem, cylinder_imex
 export modal_system, pack_state, unpack_state, face_nodes, wall_operator, source_operator, source_load
 export heat_operator, face_flow, temperature_operator, face_temperature_operator, flux_operator
 export wall_feedthrough, flux_feedthrough, discarded_orders
@@ -249,7 +249,7 @@ function _cylinder_slab_rule(nz)
 end
 _cylinder_angles(d) = 2π .* (0:(d.nθ - 1)) ./ d.nθ
 
-struct CylinderPlan{T, A3, A2, C3, FP, BP} <: AbstractSpectralPlan
+struct CylinderPlan{T, A3, A2, C3, FP, BP, W} <: AbstractSpectralPlan
     domain::CylinderDomain
     disc::Vector{CylinderModes}   # as in CylinderBasis
     slab::CylinderModes
@@ -276,6 +276,59 @@ struct CylinderPlan{T, A3, A2, C3, FP, BP} <: AbstractSpectralPlan
     slabs::A3                     # (nr, 2nz, M+1)
     mixed::A2                     # (n, 2nz)
     packed::A2                    # (n, 2j)
+    dradial_adjoint::A3
+    daxial_adjoint::A2
+    walls::W                      # see _cylinder_wall_tables
+end
+
+coordinates(d::CylinderDomain) = (r = :radial, z = d.periodic ? :periodic : :interval, θ = :periodic)
+frame(::CylinderDomain) = (r = (1, _unit_scale), z = (3, _unit_scale), θ = (2, (r, z, θ) -> r))
+_to_cartesian(::CylinderDomain, r, z, θ) = (r .* cos.(θ) .* one.(z), r .* sin.(θ) .* one.(z), z .* one.(r) .* one.(θ))
+function wall_faces(d::CylinderDomain)
+    side = (; side = d.h_side / d.k_r)
+    return d.periodic ? side : (; side..., base = d.h_base / d.k_z, top = d.h_top / d.k_z)
+end
+_with_walls(d::CylinderDomain, h) = _replace(d; (Symbol(:h_, face) => h[face] * (face === :side ? d.k_r : d.k_z) for face in keys(h))...)
+_wall_position(d::CylinderDomain, face) = face === :side ? (1, d.radius) : (2, face === :base ? 0.0 : d.height)
+function quadrature_weights(p::CylinderPlan{T}, face::Symbol) where {T}
+    d = p.domain
+    shape = _wall_size(p, face)
+    w = face === :side ? _cylinder_axial_rule(d)[2] .* (d.height * d.radius) : _cylinder_disc_rule(d.nr)[2] .* d.radius^2
+    return copyto!(similar(p.grid, shape), T.(w .* fill(2π / d.nθ, 1, d.nθ)))
+end
+
+# Tables of the uniform wall interface of walls.jl, whose data are k_n g for the heat flow. The lift
+# of the side is radial(r) (axial_map g)(z), that of an end (radial_map g)(r) axial(z).
+function _cylinder_wall_tables(d, disc, slab, backend)
+    (; M, N, nr, nz, nθ, radius, height, k_r, k_z, heat_capacity) = d
+    ρ, wρ = _cylinder_disc_rule(nr)
+    ζ, wζ = _cylinder_axial_rule(d)
+    P, dP = _cylinder_axial_functions(d, ζ)
+    side, ends = isinf(d.h_side), isinf(d.h_base) || isinf(d.h_top)
+    n = maximum(q -> length(q.λ), disc)
+    side_load = zeros(n, 1, M + 1)
+    end_loads = map((d.h_base, d.h_top), 1:2) do h, i
+        (isinf(h) ? slab.load[:, i]' ./ height : slab.X[i, :]') .* (k_z / (heat_capacity * sqrt(height)))
+    end
+    radial, dradial = zeros(nr, 1, side * (M + 1)), zeros(nr, 1, side * (M + 1))
+    radial_map, dradial_map = zeros(nr, nr, ends * (M + 1)), zeros(nr, nr, ends * (M + 1))
+    for m in 0:M
+        q = disc[m + 1]
+        side_load[eachindex(q.λ), 1, m + 1] = (side ? q.load[:, 1] ./ radius : q.X[1, :]) .* (k_r / heat_capacity)
+        V, dV = _cylinder_disc_functions(m, N, ρ)
+        side && (radial[:, 1, m + 1] = V * q.lift; dradial[:, 1, m + 1] = dV * q.lift ./ radius)
+        projection = q.projection * (V .* wρ)'
+        ends && (radial_map[:, :, m + 1] = V * projection; dradial_map[:, :, m + 1] = dV * projection ./ radius)
+    end
+    projection = slab.projection * (P .* wζ)'
+    K = 2(M + 1)
+    scratch(rows) = (; grid = backend(zeros(rows, nθ)), data = backend(zeros(rows, K)), mapped = backend(zeros(rows, K)))
+    return (;
+        side_load = backend(side_load), base_load = backend(end_loads[1]), top_load = backend(end_loads[2]),
+        radial = backend(radial), dradial = backend(dradial), axial_map = backend(P * projection), daxial_map = backend(dP * projection ./ height),
+        radial_map = backend(radial_map), dradial_map = backend(dradial_map),
+        axial = backend(P * slab.lift), daxial = backend(dP * slab.lift ./ height), side = scratch(nz), ends = scratch(nr),
+    )
 end
 
 gridsize(p::CylinderPlan) = size(p.grid)
@@ -288,8 +341,7 @@ nodes(p::CylinderPlan) = (p.r, p.z, p.θ)
 quadrature_weights(p::CylinderPlan) = p.quadrature
 
 function cartesian_nodes(p::CylinderPlan)
-    r, z, θ = nodes(p)
-    return r .* cos.(θ) .* one.(z), r .* sin.(θ) .* one.(z), z .* one.(r) .* one.(θ)
+    return _to_cartesian(p.domain, nodes(p)...)
 end
 
 """
@@ -337,8 +389,9 @@ function plan(
         backend(reshape(radius .* ρ, :, 1, 1)), backend(reshape(height .* ζ, 1, :, 1)), backend(reshape(θ, 1, 1, :)),
         backend((wρ .* radius^2) .* reshape(wζ .* height, 1, :, 1) .* (2π / nθ)), rfft, brfft, grid, fourier,
         backend(zeros(nr, 2nz, M + 1)), backend(zeros(n, 2nz)), backend(zeros(n, 2nj)),
+        backend(permutedims(dV .* (wρ .* radius^2), (2, 1, 3))), backend(dZ .* (wζ .* height)), _cylinder_wall_tables(d, disc, slab, backend),
     )
-    return CylinderPlan{T, typeof(fields[4]), typeof(fields[7]), typeof(fourier), typeof(rfft), typeof(brfft)}(fields...)
+    return CylinderPlan{T, typeof(fields[4]), typeof(fields[7]), typeof(fourier), typeof(rfft), typeof(brfft), typeof(fields[end])}(fields...)
 end
 
 _cylinder_fft_plans(grid, fourier; fft = FFTL) = real_plans(fft, grid, fourier, 3)
@@ -346,8 +399,11 @@ _cylinder_fft_plans(grid, fourier; fft = FFTL) = real_plans(fft, grid, fourier, 
 # The real and the imaginary half of a scratch array, along `dim`.
 _cylinder_halves(x, n) = (view(x, :, 1:n), view(x, :, (n + 1):(2n)))
 
-function analyze!(a, p::CylinderPlan{T}, u) where {T}
+function analyze!(a, p::CylinderPlan, u)
     _check_sizes(p, u, a)
+    return _cylinder_analyze!(a, p, u, p.radial_adjoint, p.axial_adjoint)
+end
+function _cylinder_analyze!(a, p::CylinderPlan{T}, u, radial_adjoint, axial_adjoint) where {T}
     _, nz, nθ = gridsize(p)
     _, nj, orders = coeffsize(p)
     p.grid .= u
@@ -358,9 +414,9 @@ function analyze!(a, p::CylinderPlan{T}, u) where {T}
     view(p.slabs, :, (nz + 1):(2nz), :) .= scale .* imag.(spectrum)
     mixed, packed = _cylinder_halves(p.mixed, nz), _cylinder_halves(p.packed, nj)
     for i in 1:orders
-        mul!(p.mixed, view(p.radial_adjoint, :, :, i), view(p.slabs, :, :, i))
-        mul!(packed[1], mixed[1], p.axial_adjoint)
-        mul!(packed[2], mixed[2], p.axial_adjoint)
+        mul!(p.mixed, view(radial_adjoint, :, :, i), view(p.slabs, :, :, i))
+        mul!(packed[1], mixed[1], axial_adjoint)
+        mul!(packed[2], mixed[2], axial_adjoint)
         view(a, :, :, i) .= complex.(packed[1], packed[2])
     end
     return a
@@ -377,6 +433,13 @@ function _cylinder_synthesize!(u, p::CylinderPlan{T}, a, radial, axial) where {T
         mul!(mixed[2], packed[2], transpose(axial))
         mul!(view(p.slabs, :, :, i), view(radial, :, :, i), p.mixed)
     end
+    return _cylinder_to_grid!(u, p)
+end
+
+# Grid values of the angular coefficients in `p.slabs`.
+function _cylinder_to_grid!(u, p::CylinderPlan{T}) where {T}
+    _, nz, _ = gridsize(p)
+    orders = coeffsize(p)[3]
     fill!(p.fourier, 0)
     scale = T(1 / sqrt(2π))
     view(p.fourier, :, :, 1:orders) .= scale .* complex.(view(p.slabs, :, 1:nz, :), view(p.slabs, :, (nz + 1):(2nz), :))
@@ -399,6 +462,113 @@ function gradient(p::CylinderPlan{T}, a) where {T}
     vθ = _cylinder_synthesize!(grid(), p, p.dθ .* a, p.radial, p.axial)
     vθ ./= p.r
     return _cylinder_synthesize!(grid(), p, a, p.dradial, p.axial), vθ, _cylinder_synthesize!(grid(), p, a, p.radial, p.daxial)
+end
+
+"""
+    divergence(p::CylinderPlan, v; noflux = false)
+
+Coefficients of the projection of `div v`, for `v` on the grid in the frame of `gradient`, in the
+weak form of `divergence(p::BallPlan, v)`.
+"""
+function divergence(p::CylinderPlan{T}, (vr, vθ, vz)::NTuple{3, AbstractArray}; noflux::Bool = false) where {T}
+    d, component = p.domain, similar(p.dθ)
+    out = p.dθ .* _cylinder_analyze!(component, p, vθ ./ p.r, p.radial_adjoint, p.axial_adjoint)
+    out .-= _cylinder_analyze!(component, p, vr, p.dradial_adjoint, p.axial_adjoint)
+    out .-= _cylinder_analyze!(component, p, vz, p.radial_adjoint, p.daxial_adjoint)
+    noflux && return out
+    # Modes vanish on faces with h = Inf.
+    for (face, h) in pairs(wall_faces(d))
+        isfinite(h) || continue
+        outward = face === :side ? view(vr, d.nr, :, :) : view(vz, :, face === :base ? 1 : d.nz, :)
+        k = T(d.heat_capacity / (face === :side ? d.k_r : face === :base ? -d.k_z : d.k_z))
+        _add_wall_load!(out, p, face, k .* outward)
+    end
+    return out
+end
+
+# Angular coefficients (points, 2(M+1)) of the data on a face, multiplied by im m if `turn`.
+function _cylinder_wall_data!(p, face, g, turn = false)
+    scratch, K = face === :side ? p.walls.side : p.walls.ends, p.domain.M + 1
+    mul!(scratch.data, _face_data!(scratch.grid, p, face, g), p.angular_adjoint)
+    turn || return scratch
+    m = reshape(imag.(view(p.dθ, 1, 1, :)), 1, :)
+    re, im_ = _cylinder_halves(scratch.data, K)
+    re_ = copy(re)
+    re .= .-m .* im_
+    im_ .= m .* re_
+    return scratch
+end
+
+function _add_wall_load!(b, p::CylinderPlan, face, g)
+    (; data) = _cylinder_wall_data!(p, face, g)
+    _, nj, orders = coeffsize(p)
+    if face === :side
+        G = reshape(transpose(p.axial_adjoint) * data, 1, nj, orders, 2)
+        b .+= p.walls.side_load .* complex.(view(G, :, :, :, 1), view(G, :, :, :, 2))
+    else
+        load = face === :base ? p.walls.base_load : p.walls.top_load
+        for i in 1:orders
+            adjoint = view(p.radial_adjoint, :, :, i)
+            view(b, :, :, i) .+= complex.(adjoint * view(data, :, i:i), adjoint * view(data, :, (orders + i):(orders + i))) .* load
+        end
+    end
+    return b
+end
+
+function _cylinder_lift!(u, p, walls; ∂r = false, ∂z = false, ∂θ = false)
+    tables = p.walls
+    nr, nz, _ = gridsize(p)
+    orders = coeffsize(p)[3]
+    halves = (view(p.slabs, :, 1:nz, :), view(p.slabs, :, (nz + 1):(2nz), :))
+    fill!(p.slabs, 0)
+    _foreach_wall(walls) do face, g
+        (; data, mapped) = _cylinder_wall_data!(p, face, g, ∂θ)
+        if face === :side
+            mul!(mapped, ∂z ? tables.daxial_map : tables.axial_map, data)
+            radial = ∂r ? tables.dradial : tables.radial
+            foreach((out, x) -> out .+= radial .* reshape(x, 1, nz, orders), halves, _cylinder_halves(mapped, orders))
+        else
+            table = ∂r ? tables.dradial_map : tables.radial_map
+            foreach(i -> mul!(view(mapped, :, i), view(table, :, :, mod1(i, orders)), view(data, :, i)), 1:(2orders))
+            axial = transpose(view(∂z ? tables.daxial : tables.axial, :, face === :base ? 1 : 2))
+            foreach((out, x) -> out .+= axial .* reshape(x, nr, 1, orders), halves, _cylinder_halves(mapped, orders))
+        end
+    end
+    return _cylinder_to_grid!(u, p)
+end
+_wall_lift!(w, p::CylinderPlan, walls) = _cylinder_lift!(w, p, walls)
+function _wall_lift_gradient!((vr, vθ, vz), p::CylinderPlan, walls)
+    _cylinder_lift!(vr, p, walls; ∂r = true)
+    _cylinder_lift!(vθ, p, walls; ∂θ = true)
+    vθ ./= p.r
+    _cylinder_lift!(vz, p, walls; ∂z = true)
+    return nothing
+end
+
+function _evaluate_lift(p::CylinderPlan{T}, walls, (x, y, z)) where {T}
+    d = p.domain
+    K = d.M + 1
+    X, Y, ζ = vec(Float64.(Array(x))), vec(Float64.(Array(y))), vec(Float64.(Array(z))) ./ d.height
+    ρ, θ = hypot.(X, Y) ./ d.radius, atan.(Y, X)
+    axial = _cylinder_axial_functions(d, ζ)[1]
+    ρ_nodes, wρ = _cylinder_disc_rule(d.nr)
+    ζ_nodes, wζ = _cylinder_axial_rule(d)
+    total = zeros(length(ρ))
+    _foreach_wall(walls) do face, g
+        G = Float64.(Array(_cylinder_wall_data!(p, face, g).data))
+        for m in 0:d.M
+            q, c = p.disc[m + 1], complex.(G[:, m + 1], G[:, K + m + 1])
+            radial = _cylinder_disc_functions(m, d.N, ρ)[1]
+            values = if face === :side
+                (radial * q.lift[:, 1]) .* (axial * (p.slab.projection * (_cylinder_axial_functions(d, ζ_nodes)[1]' * (wζ .* c))))
+            else
+                (axial * p.slab.lift[:, face === :base ? 1 : 2]) .*
+                    (radial * (q.projection * (_cylinder_disc_functions(m, d.N, ρ_nodes)[1]' * (wρ .* c))))
+            end
+            total .+= (m == 0 ? 1 : 2) / sqrt(2π) .* real.(values .* cis.(m .* θ))
+        end
+    end
+    return reshape(T.(total), size(x))
 end
 
 """
@@ -435,8 +605,8 @@ _wall_data(g, t) = g isa Function ? g(t) : g
 """
     wall_load(p::CylinderPlan; side = nothing, base = nothing, top = nothing)
 
-Coefficients of the forcing by wall data: `∂t a = λ a + wall_load`. Data are the
-far-side temperature `g` (the temperature itself where `h = Inf`), a number or an array of
+Coefficients of the forcing by wall data: `∂t a = λ a + wall_load`. Unlike in the method with a
+`NamedTuple`, data are the far-side temperature `g` (the temperature itself where `h = Inf`), a number or an array of
 size `(nz, nθ)` on the side and `(nr, nθ)` on the ends.
 """
 function wall_load(p::CylinderPlan{T}; side = nothing, base = nothing, top = nothing) where {T}
@@ -537,7 +707,7 @@ function cylinder_problem(p::CylinderPlan; source! = nothing, side = nothing, ba
     return _conduction_problem(p, walls, source!, params; driven, lifted = driven && any(_cylinder_fixed(p.domain)))
 end
 
-# Shared with the solid torus. `walls(t)` are the keyword arguments of `wall_load` at time t,
+# `walls(t)` are the keyword arguments of `wall_load` at time t,
 # `lifted` says that the temperature is the sum of the modes and `wall_lift`.
 function _conduction_problem(p, walls, source!, params; driven, lifted)
     c = eltype(p.eigenvalues)(p.domain.heat_capacity)

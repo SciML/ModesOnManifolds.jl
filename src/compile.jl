@@ -16,7 +16,7 @@ unwrap(x) = Symbolics.unwrap(x)
 function number(ex)
     v = SymbolicUtils.unwrap_const(unwrap(ex))
     v isa Number && return v
-    (iscall(v) && operation(v) isa Function && !(operation(v) in (Δ, graddot))) || return nothing
+    (iscall(v) && operation(v) isa Function && !(operation(v) in OPERATORS)) || return nothing
     args = map(number, arguments(v))
     return any(isnothing, args) ? nothing : operation(v)(args...)
 end
@@ -30,7 +30,7 @@ function constant(c, ex)
     isparameter(c, ex) && return Num(ex)
     iscall(ex) || return nothing
     op = operation(ex)
-    (op isa Function && !(op isa SymbolicUtils.Operator) && !(op in (Δ, graddot))) || return nothing
+    (op isa Function && !(op isa SymbolicUtils.Operator) && !(op in OPERATORS)) || return nothing
     args = map(a -> constant(c, a), arguments(ex))
     return any(isnothing, args) ? nothing : Num(op(args...))
 end
@@ -41,10 +41,10 @@ symbolic(x) = x isa Num ? x : Num(Float64(x))
 
 # A grid quantity: a field (`source::Int`) or an intermediate, under an operator.
 struct Primitive
-    kind::Symbol          # :multiplier, :grad, :surface_laplacian, :surface_grad
+    kind::Symbol          # :multiplier, :grad, :surface_laplacian, :surface_grad, :divergence
     monomial::Monomial
     component::Int
-    source::Any           # field index or Auxiliary
+    source::Any           # field index, Auxiliary, or Flux for :divergence
 end
 
 struct Auxiliary
@@ -52,10 +52,21 @@ struct Auxiliary
 end
 Base.:(==)(a::Auxiliary, b::Auxiliary) = isequal(a.expression, b.expression)
 
+struct Flux
+    components::Vector{Num}      # in the frame of the core's `gradient`
+end
+Base.:(==)(a::Flux, b::Flux) = isequal(a.components, b.components)
+
+expressions(::Int) = Num[]
+expressions(a::Auxiliary) = [a.expression]
+expressions(a::Flux) = a.components
+
 mutable struct Compiler
-    geometry::Symbol                 # :torus, :sphere, :surface
+    geometry::Symbol                 # :torus, :sphere, :surface, :walled
+    domain::Any
     periodic::Bool                   # the model domain is a torus
     dimension::Int
+    symmetry::Int                    # index of φ on a sphere; of the coordinate with a diagonal derivative
     time::Any
     coordinates::Vector{Any}
     operations::Vector{Any}          # operation of each dependent variable
@@ -64,6 +75,7 @@ mutable struct Compiler
     velocity::Dict{Int,Int}          # field -> state index of its time derivative
     parameters::Vector{Any}          # kept symbolic, so that `remake` can change them
     primitives::Vector{Pair{Primitive,Num}}   # in a valid evaluation order
+    walls::Any                       # `Walls` once the conditions are read
 end
 
 fail(message) = throw(ArgumentError(message))
@@ -119,6 +131,10 @@ function lower!(s::Split, c::Compiler, ex, factor, m::Monomial = unit(c, 0))
         add!(s.exact, (i, m), factor)
         return s
     end
+    if c.geometry === :walled && (parts = second_order_factor(ex)) !== nothing && (isidentity(m) || !islinear(c, ex))
+        isidentity(m) || fail("unsupported term `$ex` inside another derivative on a domain with walls")
+        return lower_flux!(s, c, parts..., factor)
+    end
     if iscall(ex)
         op, args = operation(ex), arguments(ex)
         if op === (+)
@@ -134,6 +150,10 @@ function lower!(s::Split, c::Compiler, ex, factor, m::Monomial = unit(c, 0))
             return lower!(s, c, args[1], factor / constant(c, args[2]), m)
         elseif op === Δ
             return lower!(s, c, args[1], factor, bump(m, 1))
+        elseif op === divgrad
+            k, a = Num(args[1]), Num(args[2])
+            constant(c, k) === nothing || return lower!(s, c, k * Δ(a), factor, m)
+            return lower!(s, c, Symbolics.expand(k * Δ(a)) + graddot(k, a), factor, m)
         elseif op isa Differential
             return differentiate!(s, c, ex, op, args[1], factor, m)
         end
@@ -165,10 +185,11 @@ function differentiate!(s, c, ex, op, arg, factor, m)
     end
     j = coordinate_index(c, x)
     j === nothing && fail("unsupported term `$ex`: `$x` is not a coordinate of the system")
+    c.geometry === :walled && return differentiate_walled!(s, c, ex, j, order, arg, factor, m)
     c.geometry === :torus || length(c.coordinates) == c.dimension ||
         fail("unsupported term `$ex`: derivatives with respect to ambient coordinates are not defined on the surface; use Δ, ∇ and div, or bind the model coordinates")
     c.periodic && return lower!(s, c, arg, factor, bump(m, j + 1, order))
-    j == c.dimension && return lower!(s, c, arg, factor, bump(m, 2, order))     # ∂φ, the last angle
+    j == c.symmetry && return lower!(s, c, arg, factor, bump(m, 2, order))
     (order == 1 && isidentity(m)) ||
         fail("unsupported term `$ex`: only a single first derivative in a polar angle is available; write second derivatives with Δ")
     # the gradient is in the orthonormal frame: ∂θj is its component times sin θ1 ⋯ sin θj-1
@@ -189,6 +210,7 @@ end
 # Placeholder for the operator monomial `m` applied to `source`.
 function apply!(c::Compiler, m::Monomial, source)
     isidentity(m) && return source isa Int ? value!(c, source) : source.expression
+    c.geometry === :walled && return apply_walled!(c, m, source)
     if c.geometry === :surface && m[1] > 0
         m == unit(c, 1) || fail("unsupported operator on a surface: only a single Δ (no Δ², no ∂φΔ)")
         return placeholder!(c, Primitive(:surface_laplacian, m, 0, source))
@@ -218,7 +240,7 @@ function pointwise(c::Compiler, ex)
         fail("`$ex` has no value: give every parameter a default, e.g. `[$ex => 1.0]`")
     end
     op, args = operation(ex), arguments(ex)
-    (op === Δ || op isa Differential) && return realise(c, lower!(Split(), c, ex, 1.0))
+    (op === Δ || op === divgrad || op isa Differential) && return realise(c, lower!(Split(), c, ex, 1.0))
     op === graddot && return gradient_product(c, args[1], args[2])
     op isa Function || fail("unsupported term `$ex`")
     if op === (^)
@@ -232,6 +254,7 @@ end
 function gradient_product(c::Compiler, a, b)
     # The gradient of a constant vanishes.
     (constant(c, a) === nothing && constant(c, b) === nothing) || return Num(0)
+    c.geometry === :walled && return sum(gradient_components(c, a) .* gradient_components(c, b))
     u, v = source!(c, a), source!(c, b)
     if c.geometry === :torus
         return sum(apply!(c, unit(c, j + 1), u) * apply!(c, unit(c, j + 1), v) for j in 1:c.dimension)
