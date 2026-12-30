@@ -2,6 +2,7 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module CylinderTests
 
@@ -10,38 +11,12 @@ using ModesOnManifolds: gausslegendre
 using JLArrays: JLArray
 using OrdinaryDiffEq: OrdinaryDiffEq, ODEFunction, ODEProblem
 using OrdinaryDiffEqBDF: OrdinaryDiffEqBDF
+using ..TestUtils: TestUtils, besselj, maxdiff, orders, show_errors, show_orders
 
 BLAS.set_num_threads(min(4, Threads.nthreads()))   # be modest on shared machines
 
-# Independent of src/cylinder.jl: Bessel functions by power series in extended
-# precision, and the exact Robin conditions of the disc and of the slab.
-function besselj(m, x)
-    x = big(x)
-    term = (x / 2)^m / factorial(big(m))
-    total = term
-    for k in 1:200
-        term *= -(x / 2)^2 / (k * (k + m))
-        total += term
-    end
-    return total
-end
-
-function roots(f, count)
-    found, x, step = BigFloat[], big"1e-6", big"0.05"
-    while length(found) < count
-        lo, hi = x, x + step
-        if sign(f(lo)) != sign(f(hi))
-            for _ in 1:120
-                mid = (lo + hi) / 2
-                sign(f(mid)) == sign(f(lo)) ? (lo = mid) : (hi = mid)
-            end
-            push!(found, lo)
-        end
-        x += step
-    end
-    return found
-end
-
+# Independent of src/cylinder.jl: the exact Robin conditions of the disc and of the slab.
+roots(f, count) = TestUtils.roots(f, count; start = big"1e-6", step = big"0.05")
 disc_condition(m, Bi) = isinf(Bi) ? x -> besselj(m, x) : x -> m * besselj(m, x) - x * besselj(m + 1, x) + Bi * besselj(m, x)
 function slab_condition(B0, B1)
     isinf(B0) && isinf(B1) && return x -> sin(x) / x
@@ -103,11 +78,6 @@ slab_eigenvalues(B0, B1, n) = Float64.(B0 == B1 == 0 ? [0; roots(slab_condition(
         @test errors[m + 1, end] < 1e-10
     end
 end
-
-maxdiff(x, y) = maximum(abs, x .- y)
-orders(errs) = [log2(errs[i] / errs[i + 1]) for i in 1:(length(errs) - 1)]
-show_errors(errs) = join((@sprintf("%.1e", e) for e in errs), "  ")
-show_orders(errs) = join((@sprintf("%.2f", o) for o in orders(errs)), "  ")
 
 # The target regime: k_z/k_r = 100, H/R = 7. Biot numbers are h R/k_r on the side and
 # h H/k_z on the ends.
@@ -981,6 +951,7 @@ end
 
     @test_throws ArgumentError wall_load(p; base = 1.0)
     @test_throws ArgumentError wall_load(p; top = 1.0)
+    @test_throws ArgumentError wall_lift(p; base = 1.0)
     @test_throws ArgumentError cylinder_ports(p.domain, [0.1], [0.0], ones(1, 1))
     @test_throws ArgumentError CylinderDomain(2, 4, 4; periodic = true, h_base = 1)
     @test_throws ArgumentError CylinderDomain(2, 4, 4; periodic = true, h_top = Inf)

@@ -9,13 +9,9 @@
 # The r^l P_n^{(a, l+1/2)}(2r²-1) radial functions are those of Vasil, Lecoanet,
 # Burns, Oishi & Brown (arXiv:1804.10320); boundary conditions here are Galerkin.
 #
-# For each l the space is spanned by h = r^l and φ_n = (1-r²) Q_n, where Q_n =
-# r^l P_n^{(1, l+1/2)}(2r²-1) is orthonormal for the weight (1-r²) r² dr. Then
-#
-#     -Δ(φ_n Y) = 4(n+1)(n+l+3/2) Q_n Y,    Δ(h Y) = 0,
-#
-# so the stiffness matrix K = ∫∇u·∇v + α∮uv is diagonal, with entry l + α for h,
-# and the mass matrix M is tridiagonal. Dirichlet walls drop h (an essential
+# For each l the space is spanned by h = r^l and functions φ_n that vanish at the wall, see
+# radial.jl (d = 3), where the stiffness matrix K = ∫∇u·∇v + α∮uv is diagonal and the
+# mass matrix M is tridiagonal. Dirichlet walls drop h (an essential
 # condition). Neumann and Robin walls, ∂u/∂r + αu = 0, keep the whole space and are
 # natural conditions of the weak form, met to spectral accuracy.
 #
@@ -26,9 +22,7 @@
 # smooth fields converge spectrally whether or not they satisfy the compatibility
 # conditions that a series of exact Bessel eigenfunctions would need.
 
-using LinearAlgebra: SymTridiagonal, eigen, eigvals
-
-export BallDomain, harmonic_extension, wall_source
+export BallDomain
 export MappedBall, solid_laplacian, solid_gradient, solid_integrate, solid_poisson, solid_problem, solid_imex, solid_second_order
 
 struct BallDomain <: AbstractSpectralDomain
@@ -51,84 +45,11 @@ Grid arrays are `(nlat, nlon, nr)`, with Gauss–Radau radii ascending to the wa
 """
 function BallDomain(L::Integer; boundary = :dirichlet, degree::Integer = L, oversample::Real = 1)
     degree >= max(L, 2) || throw(ArgumentError("degree must be at least max(L, 2)"))
-    α = boundary === :dirichlet ? Inf : boundary === :neumann ? 0.0 :
-        boundary isa Real ? Float64(boundary) : throw(ArgumentError("unknown boundary condition $boundary"))
-    α >= 0 || throw(ArgumentError("the Robin coefficient must be non-negative"))
-    nr = cld(ceil(Int, 2 * oversample * degree), 4) + 1
-    return BallDomain(SphereDomain(L; oversample), degree, nr, α)
+    nr = _radial_nodes(degree, oversample)
+    return BallDomain(SphereDomain(L; oversample), degree, nr, _robin_coefficient(boundary))
 end
 
-# Number of functions φ_n of degree l, and the coefficients of
-# r² Q_n = b[n] Q_{n-1} + a[n] Q_n + b[n+1] Q_{n+1} (1-based, b[1] unused).
-_nwall(l, degree) = (degree - l) ÷ 2
-
-function _recurrence(l, n)
-    β = l + 1 / 2
-    s(j) = 2j + 1 + β
-    a = Float64[(1 + (β^2 - 1) / (s(j) * (s(j) + 2))) / 2 for j in 0:(n - 1)]
-    b = Float64[sqrt(j * (j + 1) * (j + β) * (j + 1 + β) / ((s(j) - 1) * (s(j) + 1))) / s(j) for j in 0:n]
-    return a, b
-end
-
-# Values and r-derivatives at `r` of (h, φ_0, φ_1, ...), one column each.
-function _radial_polynomials(l, degree, r)
-    n = _nwall(l, degree)
-    a, b = _recurrence(l, n)
-    P, dP = zeros(length(r), n + 1), zeros(length(r), n + 1)
-    c = sqrt((2l + 3) * (2l + 5) / 2)
-    P[:, 1] .= r .^ l
-    dP[:, 1] .= l == 0 ? 0.0 : l .* r .^ (l - 1)
-    q, dq = c .* P[:, 1], c .* dP[:, 1]
-    previous, dprevious = zero(q), zero(q)
-    for j in 1:n
-        @. P[:, j + 1] = (1 - r^2) * q
-        @. dP[:, j + 1] = (1 - r^2) * dq - 2r * q
-        next = @. ((r^2 - a[j]) * q - b[j] * previous) / b[j + 1]
-        dnext = @. ((r^2 - a[j]) * dq + 2r * q - b[j] * dprevious) / b[j + 1]
-        previous, dprevious, q, dq = q, dq, next, dnext
-    end
-    return P, dP
-end
-
-# Solves K x = -λ M x, as M x = μ K x so that the low modes keep full relative
-# accuracy. Returns λ descending from 0 and the coefficients X, X'MX = I.
-function _radial_modes(l, degree, α)
-    n = _nwall(l, degree)
-    a, b = _recurrence(l, n)
-    k = [4.0 * (j + 1) * (j + l + 3 / 2) for j in 0:(n - 1)]
-    mass, coupling = 1 .- a, -b[2:n]
-    mhh, mh0 = 1 / (2l + 3), sqrt(2 / ((2l + 3) * (2l + 5)))
-    constant_mode = l + α == 0
-    if constant_mode && n > 0
-        mass[1] -= mh0^2 / mhh       # M-orthogonal complement of h = 1
-    elseif isfinite(α) && !constant_mode
-        k, mass, coupling = [l + α; k], [mhh; mass], n > 0 ? [mh0; coupling] : coupling
-    end
-    scale = 1 ./ sqrt.(k)
-    λ, X = Float64[], zeros(length(k), 0)
-    if !isempty(k)
-        F = eigen(SymTridiagonal(mass .* scale .^ 2, coupling .* scale[1:(end - 1)] .* scale[2:end]))
-        μ = reverse(F.values)
-        λ = -1 ./ μ
-        X = scale .* F.vectors[:, end:-1:1] ./ sqrt.(μ)'
-    end
-    isinf(α) && return λ, [zeros(1, length(λ)); X]
-    constant_mode || return λ, X
-    first_row = n > 0 ? -mh0 / mhh .* X[1:1, :] : zeros(1, 0)
-    return [0.0; λ], [[1 / sqrt(mhh); zeros(n)] [first_row; X]]
-end
-
-# Gauss–Radau rule for r² dr on [0, 1] with a node at 1.
-function _radial_rule(nr)
-    a, b = _recurrence(0, nr - 1)
-    r = [sqrt.(eigvals(SymTridiagonal(a, b[2:(nr - 1)]))); 1.0]
-    P, _ = _radial_polynomials(0, 2 * (nr - 1), r)
-    w = (1 .- r .^ 2) ./ vec(sum(abs2, P[:, 2:end]; dims = 2))
-    w[end] = 1 / (nr * (2nr + 1))
-    return r, w
-end
-
-struct BallPlan{Fast, T, S, A, C, G, V} <: AbstractSpectralPlan
+struct BallPlan{Fast, T, S, A, C, G, V} <: AbstractBallPlan
     domain::BallDomain
     spheres::Vector{S}        # one per task: same tables, private scratch
     values::A                 # (L+1, nr, N): R_ln(r_k)
@@ -168,7 +89,7 @@ function _twin(p)
 end
 
 """
-    plan(d::BallDomain, ArrayType = Array, T = Float64; threaded, kernels = :auto)
+    plan(d::BallDomain, ArrayType = Array, T = Float64; threaded, kernels = :auto, fft = FFTL)
 
 Options as for `SphereDomain`; `threaded` splits the work over radii and orders.
 Coefficients have size `(L+1, L+1, N)`, where the last index counts the radial modes
@@ -180,26 +101,25 @@ function plan(
     ) where {ArrayType <: AbstractArray, T <: AbstractFloat}
     (; degree, nr, α) = d
     L = d.sphere.L
-    fast = ArrayType <: Array && kernels === :auto
+    fast = ArrayType <: Array && kernels in (:auto, :loops)
     sphere = plan(d.sphere, ArrayType, T; threaded = false, kernels, fft)
     spheres = [sphere; [_twin(sphere) for _ in 2:(fast && threaded ? Threads.nthreads() : 1)]]
 
-    r, w = _radial_rule(nr)
+    r, w = _radial_rule(3, nr)
     N = _nwall(0, degree) + isfinite(α)
     V, dV = zeros(L + 1, nr, N), zeros(L + 1, nr, N)
     λ = zeros(L + 1, L + 1, N)
     dφ = zeros(ComplexF64, L + 1, L + 1, N)
     Threads.@threads for l in 0:L
-        eigenvalues, X = _radial_modes(l, degree, α)
-        P, dP = _radial_polynomials(l, degree, r)
+        eigenvalues, X = _radial_modes(3, l, degree, α)
+        P, dP = _radial_polynomials(3, l, degree, r)
         n = eachindex(eigenvalues)
         V[l + 1, :, n] = P * X
         dV[l + 1, :, n] = dP * X
         λ[l + 1, 1:(l + 1), n] .= eigenvalues'
         dφ[l + 1, 1:(l + 1), n] .= im .* (0:l)
     end
-    flush = sqrt(floatmin(T))         # keeps denormals out of the kernels
-    backend(x) = ArrayType(T.(ifelse.(abs.(x) .< flush, 0.0, x)))
+    backend(x) = _table(ArrayType, T, x)
     adjoint_table(x) = backend(permutedims(x .* w', (1, 3, 2)))
 
     θ, φ = nodes(sphere)
@@ -266,8 +186,7 @@ function _foreach_shell(f::F, p::BallPlan) where {F}
 end
 
 function analyze!(a, p::BallPlan, u)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     _foreach_shell((s, k) -> analyze!(_shell(p.shells, k), s, _shell(u, k)), p)
     return _radial!(a, p, p.values_adjoint, p.shells)
 end
@@ -279,16 +198,12 @@ function _synthesize_radial!(u, p, table, a)
 end
 
 function synthesize!(u, p::BallPlan, a)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     return _synthesize_radial!(u, p, p.values, a)
 end
 
 "`analyze(p::BallPlan, u)`: L² projection of `u` onto the basis, which for Dirichlet walls vanishes at `r = 1`."
-analyze(p::BallPlan{Fast, T}, u) where {Fast, T} =
-    analyze!(similar(u, Complex{T}, coeffsize(p)), p, u)
-synthesize(p::BallPlan{Fast, T}, a) where {Fast, T} =
-    synthesize!(similar(a, T, gridsize(p)), p, a)
+analyze(p::BallPlan, u)
 
 "`gradient(p::BallPlan, a)`: grid components in the orthonormal frame `(e_r, e_θ, e_φ)`."
 function gradient(p::BallPlan{Fast, T}, a) where {Fast, T}
@@ -324,23 +239,9 @@ function divergence(p::BallPlan, v::NTuple{3, AbstractArray}; noflux::Bool = fal
     return out
 end
 
-"""
-    harmonic_extension(p::BallPlan, g)
-
-Grid values of the `w` with `Δw = 0` in the ball that meets the plan's boundary
-condition with data `g` (size `(nlat, nlon)`): `w = g`, `∂w/∂r = g` or `∂w/∂r + αw
-= g` at the wall. Substituting `u = v + w` turns constant-in-time data into a
-homogeneous problem for `v`. A Neumann `g` must have zero mean, see `wall_source`.
-"""
-function harmonic_extension(p::BallPlan{Fast, T}, g) where {Fast, T}
-    sphere, α = p.spheres[1], T(p.domain.α)
-    b = analyze(sphere, g)
-    if isfinite(α)
-        α == 0 && _warn_mean("harmonic_extension: Neumann data", integrate(sphere, g) / T(4π), g)
-        b .= ifelse.(p.degrees .+ α .== 0, zero(eltype(b)), b ./ (p.degrees .+ α))
-    end
-    return _solid_harmonics(p, b)
-end
+_sphere(p::BallPlan) = p.spheres[1]
+_ball_volume(p::BallPlan{Fast, T}) where {Fast, T} = T(4π / 3)
+_wall_area(p::BallPlan{Fast, T}) where {Fast, T} = T(4π)
 
 # Grid values of Σ b[l+1, m+1] r^l Y_l^m.
 function _solid_harmonics(p::BallPlan{Fast, T}, b) where {Fast, T}
@@ -348,51 +249,6 @@ function _solid_harmonics(p::BallPlan{Fast, T}, b) where {Fast, T}
     p.shells .= b .* p.r .^ p.degrees
     _foreach_shell((s, k) -> synthesize!(_shell(w, k), s, _shell(p.shells, k)), p)
     return w
-end
-
-function _warn_mean(what, mean, data...)
-    abs(mean) > sqrt(eps(typeof(mean))) * maximum(x -> maximum(abs, x), data) &&
-        @warn "$what has a non-zero mean, which is ignored" mean
-    return nothing
-end
-
-# <g, v>_wall for every basis function v.
-_wall_load(p, g) = p.wall .* analyze(p.spheres[1], g)
-
-"""
-    wall_source(p::BallPlan, g)
-
-Grid field `s` such that `∂t u = κ Δu + κ s` has the boundary condition `∂u/∂r +
-αu = g` (Neumann or Robin plans, `g` of size `(nlat, nlon)`). It is the discrete
-form of the wall flux in the weak form, and is concentrated near `r = 1`.
-"""
-function wall_source(p::BallPlan, g)
-    isfinite(p.domain.α) || throw(ArgumentError("Dirichlet data enter through harmonic_extension"))
-    return synthesize(p, _wall_load(p, g))
-end
-
-"""
-    solve_poisson(p::BallPlan, f; boundary = nothing, shift = 0)
-
-Solution of `Δu - shift u = f` with the plan's boundary condition and wall data
-`boundary` (default zero). With Neumann walls and no shift the solution has zero
-mean and exists only if `∫f = ∮ boundary`; a mismatch is dropped with a warning.
-"""
-function solve_poisson(p::BallPlan, f; boundary = nothing, shift = 0)
-    λ = laplacian_eigenvalues(p)
-    T = eltype(λ)
-    dirichlet = isinf(p.domain.α)
-    w = dirichlet && boundary !== nothing ? harmonic_extension(p, boundary) : nothing
-    a = analyze(p, w === nothing || shift == 0 ? f : f .+ T(shift) .* w)
-    dirichlet || boundary === nothing || (a .-= _wall_load(p, boundary))
-    if p.domain.α == 0 && shift == 0
-        g = something(boundary, zero(T))
-        _warn_mean("solve_poisson: right-hand side", (integrate(p, f) - integrate(p.spheres[1], g)) / T(4π / 3), f, g)
-    end
-    a .= ifelse.(λ .== T(shift), zero(eltype(a)), a ./ (λ .- T(shift)))
-    u = synthesize(p, a)
-    w === nothing || (u .+= w)
-    return u
 end
 
 """
@@ -407,8 +263,8 @@ function evaluate(p::BallPlan{Fast, T}, a, x::AbstractArray, y::AbstractArray, z
     r = vec([hypot(q...) for q in points])
     shells = zeros(ComplexF64, size(a, 1), size(a, 2), length(r))
     for l in 0:(size(a, 1) - 1)
-        eigenvalues, X = _radial_modes(l, degree, α)
-        shells[l + 1, :, :] = transpose(_radial_polynomials(l, degree, r)[1] * X * transpose(a[l + 1, :, eachindex(eigenvalues)]))
+        eigenvalues, X = _radial_modes(3, l, degree, α)
+        shells[l + 1, :, :] = transpose(_radial_polynomials(3, l, degree, r)[1] * X * transpose(a[l + 1, :, eachindex(eigenvalues)]))
     end
     sphere = p.spheres[1]
     value(k, q) = T(only(evaluate(sphere, _shell(shells, k), [q[1]], [q[2]], [q[3]])))
@@ -446,9 +302,6 @@ struct MappedBall{P, F, A, W, T}
     bounds::Tuple{T, T}      # smallest and largest eigenvalue of G^-1 over the grid
 end
 
-_dot(a, b) = a[1] .* b[1] .+ a[2] .* b[2] .+ a[3] .* b[3]
-_cross(a, b) = (a[2] .* b[3] .- a[3] .* b[2], a[3] .* b[1] .- a[1] .* b[3], a[1] .* b[2] .- a[2] .* b[1])
-
 """
     MappedBall(p::BallPlan, X, Y, Z)
 
@@ -465,12 +318,12 @@ function MappedBall(p::BallPlan, X, Y, Z)
     derivatives = map(q -> gradient(free, analyze(free, q)), positions)
     Er, Eθ, Eφ = ntuple(i -> map(g -> g[i], derivatives), 3)
     C = (_cross(Eθ, Eφ), _cross(Eφ, Er), _cross(Er, Eθ))
-    J = _dot(Er, C[1])
+    J = _dot3(Er, C[1])
     minimum(J) > 0 || throw(ArgumentError("the map is not an orientation-preserving diffeomorphism on the grid"))
     pairs = ((1, 1), (2, 2), (3, 3), (1, 2), (1, 3), (2, 3))
-    tensor = map(((i, j),) -> _dot(C[i], C[j]) ./ J, pairs)
+    tensor = map(((i, j),) -> _dot3(C[i], C[j]) ./ J, pairs)
     wall = map(c -> c[:, :, end], C[1])
-    return MappedBall(p, free, positions, C, J, tensor, sqrt.(_dot(wall, wall)), _eigenvalue_bounds(map(t -> t ./ J, tensor)))
+    return MappedBall(p, free, positions, C, J, tensor, sqrt.(_dot3(wall, wall)), _eigenvalue_bounds(map(t -> t ./ J, tensor)))
 end
 
 # Extreme eigenvalues over the grid of a symmetric 3x3 tensor field (trigonometric form).
@@ -576,10 +429,6 @@ function _solid_solve(S, load, k, σ; start = nothing, rtol, maxiter)
     return a, iterations
 end
 
-_coefficient_matrix(x::Tuple, NF) = [i == j ? x[i] : zero(x[i]) for i in 1:NF, j in 1:NF]
-_coefficient_matrix(x::AbstractMatrix, NF) = x
-_coefficient_matrix(::Nothing, NF) = falses(NF, NF)
-
 """
     solid_problem(S, nfields; diffusion, linear = nothing, reaction! = nothing,
                   params = nothing, c = S.bounds[2]) -> SpectralProblem
@@ -598,20 +447,20 @@ the step resolves the fastest mode: use `solid_second_order`.
 function solid_problem(S::MappedBall, nfields::Integer; diffusion, linear = nothing,
         reaction! = nothing, params = nothing, c = S.bounds[2])
     NF, cref = Int(nfields), eltype(S.jacobian)(c)
-    A, B = _coefficient_matrix(diffusion, NF), _coefficient_matrix(linear, NF)
+    A, B = _rows(diffusion, NF), _rows(linear, NF)
     function symbol(λ, ds, _)
-        entry(i, j) = cref * A[i, j] .* λ .+ B[i, j]
-        all(i == j || A[i, j] == B[i, j] == 0 for i in 1:NF, j in 1:NF) && return ntuple(i -> entry(i, i), NF)
+        entry(i, j) = cref * A[i][j] .* λ .+ B[i][j]
+        _isdiagonal(A) && _isdiagonal(B) && return ntuple(i -> entry(i, i), NF)
         return ntuple(i -> ntuple(j -> entry(i, j), NF), NF)
     end
     function nonlinear!(dU, U, ctx, params, t)
         reaction! === nothing || reaction!(dU, U, merge(ctx, (; solid = S)), params, t)
         for j in 1:NF
-            all(iszero, view(A, :, j)) && continue
+            all(i -> iszero(A[i][j]), 1:NF) && continue
             a = ctx.a[j]
             remainder = solid_laplacian(S, a) .- cref .* synthesize(S.plan, laplacian(S.plan, a))
             for i in 1:NF
-                iszero(A[i, j]) || (dU[i] .+= A[i, j] .* remainder)
+                iszero(A[i][j]) || (dU[i] .+= A[i][j] .* remainder)
             end
         end
         return nothing
@@ -650,7 +499,7 @@ function solid_imex(S::MappedBall, U0::Tuple, tspan; dt, diffusion, reaction! = 
     length(diffusion) == NF && all(>=(0), diffusion) ||
         throw(ArgumentError("expected $NF non-negative diffusion coefficients"))
     t0, tf = float.(tspan)
-    n = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
+    n = _step_count(t0, tf, dt)
     h = (tf - t0) / n
     most = 0
 
@@ -715,7 +564,7 @@ function solid_second_order(S::MappedBall, u0, v0, tspan; dt, diffusion, reactio
         rtol = eps(eltype(S.jacobian))^(3 // 4), maxiter = 500)
     p, κ = S.plan, eltype(S.jacobian)(diffusion)
     t0, tf = float.(tspan)
-    n = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
+    n = _step_count(t0, tf, dt)
     h = (tf - t0) / n
     outer = 1 / (4 - cbrt(4))
     substeps = h .* (outer, outer, 1 - 4outer, outer, outer)

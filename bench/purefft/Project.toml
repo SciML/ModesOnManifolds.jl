@@ -1,17 +1,13 @@
 [deps]
-AbstractFFTs = "621f4979-c628-5d54-868e-fcf4e3e8185c"
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
-FFTA = "b86e33f2-c0db-4aa1-a6e0-ab43e668529e"
 FFTL = "b53ef638-a7f0-46a4-97a9-16ee08a896af"
 FFTW = "7a1cc6ca-52ef-59f5-83cd-3a7055c09341"
-JLArrays = "27aeb0d3-9eb9-45fb-866b-73c2ecf80fcb"
 JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 ModesOnManifolds = "6a09c646-c16d-435b-bfd2-cad89f35d65a"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
-Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 ModesOnManifolds = {path = "../.."}

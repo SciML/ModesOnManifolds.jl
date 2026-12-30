@@ -3,11 +3,12 @@
 #   pointwise: everything else, a scalar expression in placeholders that stand
 #              for grid values of fields, their derivatives and intermediates.
 
-# Operator monomial: powers of (Δ, ∂1, ∂2, ∂3). On the sphere ∂1 is ∂φ.
-const Monomial = NTuple{4,Int}
-const IDENTITY = (0, 0, 0, 0)
-unit(i) = ntuple(==(i), 4)
-bump(m::Monomial, i, n = 1) = m .+ n .* unit(i)
+# Operator monomial: powers of (Δ, ∂1, ..., ∂d) on a d-torus, of (Δ, ∂φ) on a sphere of
+# any dimension. The length is that of the problem, see `unit`. Monomials are gone once
+# the kernels are built, so their length need not be known to the compiler.
+const Monomial = Tuple{Int,Vararg{Int}}
+isidentity(m::Monomial) = all(iszero, m)
+bump(m::Monomial, i, n = 1) = Base.setindex(m, m[i] + n, i)    # throws if there is no slot `i`
 
 unwrap(x) = Symbolics.unwrap(x)
 
@@ -67,17 +68,22 @@ end
 
 fail(message) = throw(ArgumentError(message))
 
+# The monomial of a single operator: 1 is Δ, j + 1 is ∂j, 0 the identity.
+unit(c::Compiler, i) = ntuple(k -> Int(k == i), c.periodic ? 1 + c.dimension : 2)
+
 function placeholder!(c::Compiler, prim::Primitive)
     for (p, s) in c.primitives
         p.kind == prim.kind && p.monomial == prim.monomial && p.component == prim.component &&
             p.source == prim.source && return s
     end
-    symbol = Num(SymbolicUtils.Sym{SymbolicUtils.SymReal}(Symbol("q", length(c.primitives) + 1); type = Real))
+    # `#` keeps the name apart from ordinary identifiers. Not `gensym`: equal problems
+    # must give equal expressions, or their kernels are compiled again.
+    symbol = Num(SymbolicUtils.Sym{SymbolicUtils.SymReal}(Symbol("#q", length(c.primitives) + 1); type = Real))
     push!(c.primitives, prim => symbol)
     return symbol
 end
 
-value!(c, i::Int) = placeholder!(c, Primitive(:multiplier, IDENTITY, 0, i))
+value!(c, i::Int) = placeholder!(c, Primitive(:multiplier, unit(c, 0), 0, i))
 
 field_index(c, ex) = iscall(ex) ? findfirst(op -> isequal(op, operation(ex)), c.operations) : nothing
 
@@ -99,12 +105,12 @@ Split() = Split(Dict{Tuple{Int,Monomial},Any}(), Num[], Dict{Tuple{Int,Monomial}
 add!(terms, key, v) = (terms[key] = get(terms, key, 0.0) + v)
 
 # Adds `factor * monomial(ex)` to `s`, distributing over sums and constants.
-function lower!(s::Split, c::Compiler, ex, factor, m::Monomial = IDENTITY)
+function lower!(s::Split, c::Compiler, ex, factor, m::Monomial = unit(c, 0))
     ex = unwrap(ex)
     v = constant(c, ex)
     if v !== nothing
         v isa Real || fail("unsupported term `$v`: only real coefficients")
-        m == IDENTITY && !iszero(factor * v) && push!(s.pointwise, symbolic(factor * v))
+        isidentity(m) && !iszero(factor * v) && push!(s.pointwise, symbolic(factor * v))
         return s
     end
     i = field_index(c, ex)
@@ -132,7 +138,7 @@ function lower!(s::Split, c::Compiler, ex, factor, m::Monomial = IDENTITY)
             return differentiate!(s, c, ex, op, args[1], factor, m)
         end
     end
-    if m == IDENTITY
+    if isidentity(m)
         push!(s.pointwise, factor * pointwise(c, ex))
     else
         # An operator on something nonlinear: evaluate it, transform, then apply.
@@ -163,10 +169,10 @@ function differentiate!(s, c, ex, op, arg, factor, m)
         fail("unsupported term `$ex`: derivatives with respect to ambient coordinates are not defined on the surface; use Δ, ∇ and div, or bind the model coordinates")
     c.periodic && return lower!(s, c, arg, factor, bump(m, j + 1, order))
     j == c.dimension && return lower!(s, c, arg, factor, bump(m, 2, order))     # ∂φ, the last angle
-    (order == 1 && m == IDENTITY) ||
+    (order == 1 && isidentity(m)) ||
         fail("unsupported term `$ex`: only a single first derivative in a polar angle is available; write second derivatives with Δ")
     # the gradient is in the orthonormal frame: ∂θj is its component times sin θ1 ⋯ sin θj-1
-    derivative = placeholder!(c, Primitive(:grad, IDENTITY, j, source!(c, arg)))
+    derivative = placeholder!(c, Primitive(:grad, unit(c, 0), j, source!(c, arg)))
     scale = prod((sin(Num(c.coordinates[i])) for i in 1:j-1); init = Num(1))
     push!(s.pointwise, factor * scale * derivative)
     return s
@@ -182,9 +188,9 @@ end
 
 # Placeholder for the operator monomial `m` applied to `source`.
 function apply!(c::Compiler, m::Monomial, source)
-    m == IDENTITY && return source isa Int ? value!(c, source) : source.expression
+    isidentity(m) && return source isa Int ? value!(c, source) : source.expression
     if c.geometry === :surface && m[1] > 0
-        m == unit(1) || fail("unsupported operator on a surface: only a single Δ (no Δ², no ∂φΔ)")
+        m == unit(c, 1) || fail("unsupported operator on a surface: only a single Δ (no Δ², no ∂φΔ)")
         return placeholder!(c, Primitive(:surface_laplacian, m, 0, source))
     end
     return placeholder!(c, Primitive(:multiplier, m, 0, source))
@@ -206,9 +212,9 @@ function pointwise(c::Compiler, ex)
     v === nothing || return Num(Float64(v))
     i = field_index(c, ex)
     i === nothing || return value!(c, check_field(c, ex, i))
-    isparameter(c, ex) && return Num(ex)
+    # before `iscall`: an entry of an array variable, `x[1]`, is a call
+    (isparameter(c, ex) || coordinate_index(c, ex) !== nothing || isequal(ex, c.time)) && return Num(ex)
     if !iscall(ex)
-        (coordinate_index(c, ex) !== nothing || isequal(ex, c.time)) && return Num(ex)
         fail("`$ex` has no value: give every parameter a default, e.g. `[$ex => 1.0]`")
     end
     op, args = operation(ex), arguments(ex)
@@ -228,10 +234,10 @@ function gradient_product(c::Compiler, a, b)
     (constant(c, a) === nothing && constant(c, b) === nothing) || return Num(0)
     u, v = source!(c, a), source!(c, b)
     if c.geometry === :torus
-        return sum(apply!(c, unit(j + 1), u) * apply!(c, unit(j + 1), v) for j in 1:c.dimension)
+        return sum(apply!(c, unit(c, j + 1), u) * apply!(c, unit(c, j + 1), v) for j in 1:c.dimension)
     end
     kind, n = c.geometry === :sphere ? (:grad, c.dimension) : (:surface_grad, 3)
-    component(s, k) = placeholder!(c, Primitive(kind, IDENTITY, k, s))
+    component(s, k) = placeholder!(c, Primitive(kind, unit(c, 0), k, s))
     return sum(component(u, k) * component(v, k) for k in 1:n)
 end
 
@@ -241,7 +247,8 @@ function degree(ex, fields, coordinates)
     ex = unwrap(ex)
     number(ex) === nothing || return 0
     any(q -> isequal(q, ex), fields) && return 1
-    iscall(ex) || return any(x -> isequal(x, ex), coordinates) ? 1 : 0
+    any(x -> isequal(x, ex), coordinates) && return 1
+    iscall(ex) || return 0
     op, args = operation(ex), arguments(ex)
     degrees = map(a -> degree(a, fields, coordinates), args)
     if !any(a -> depends(a, fields), args)

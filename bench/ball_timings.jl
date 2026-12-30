@@ -1,6 +1,5 @@
 # julia --project=bench -t 4 bench/ball_timings.jl
 using ModesOnManifolds, JSON3, Printf
-using FFTW  # CPU transforms; not a dependency of ModesOnManifolds
 
 const OUTPUT = joinpath(@__DIR__, "results", "ball_timings.json")
 

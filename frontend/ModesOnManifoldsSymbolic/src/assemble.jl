@@ -18,9 +18,9 @@ attach(prob) = typeof(prob.metadata)(prob.metadata.discretization, prob.metadata
     SpectralSystem
 
 What `symbolic_discretize` returns: the classified equations, before any grid
-exists. `exact[(row, column)]` maps operator monomials `(Δ, ∂1, ∂2, ∂3)` to their
-coefficients, `pointwise[row]` is evaluated on the grid, and `initial[i]` is the
-initial value of state `names[i]`.
+exists. `exact[(row, column)]` maps operator monomials, powers of `(Δ, ∂1, ..., ∂d)` on a
+`d`-torus and of `(Δ, ∂φ)` on a sphere, to their coefficients, `pointwise[row]` is
+evaluated on the grid, and `initial[i]` is the initial value of state `names[i]`.
 """
 struct SpectralSystem
     compiler::Compiler
@@ -33,8 +33,8 @@ struct SpectralSystem
     metadata::SpectralMetadata
 end
 
-operator_name(m, c) = m == IDENTITY ? "" :
-    (m[1] == 0 ? "" : "Δ^$(m[1]) ") * join(("∂_$(c.coordinates[j])^$(m[j+1]) " for j in 1:3 if m[j+1] > 0))
+operator_name(m, c) = (m[1] == 0 ? "" : "Δ^$(m[1]) ") *
+    join("∂_$(c.coordinates[c.periodic ? j : c.dimension])^$(m[j+1]) " for j in 1:length(m)-1 if m[j+1] > 0)
 
 function Base.show(io::IO, sys::SpectralSystem)
     c = sys.compiler
@@ -166,7 +166,7 @@ end
 function fold_laplacian!(operator, dimension)
     for m in collect(keys(operator))
         haskey(operator, m) && m[2] == 2 || continue
-        base = (m[1], 0, 0, 0)
+        base = (m[1], ntuple(_ -> 0, dimension)...)
         squares = [bump(base, j + 1, 2) for j in 1:dimension]
         all(s -> isequal(get(operator, s, nothing), operator[m]), squares) || continue
         v = operator[m]
@@ -286,8 +286,8 @@ function instantiate(b::Template, q, tspan, u0)
     core = if c.geometry === :surface
         coefficient(row, j, m) = get(get(exact, (row, j), Dict{Monomial,Float64}()), m, 0.0)
         surface_problem(surface, NF; reaction! = nonlinear!, params = q,
-            diffusion = [coefficient(i, j, unit(1)) for i in 1:NF, j in 1:NF],
-            linear = [coefficient(i, j, IDENTITY) for i in 1:NF, j in 1:NF])
+            diffusion = [coefficient(i, j, unit(c, 1)) for i in 1:NF, j in 1:NF],
+            linear = [coefficient(i, j, unit(c, 0)) for i in 1:NF, j in 1:NF])
     else
         SpectralProblem(p, NF; symbol = linear_symbol(p, disc.domain, exact, NF), nonlinear!, params = q)
     end

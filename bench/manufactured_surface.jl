@@ -5,7 +5,6 @@
 
 using LinearAlgebra, Printf, JSON3
 import ModesOnManifolds as HL
-using FFTW # CPU transforms; a weak dependency of ModesOnManifolds
 include(joinpath(@__DIR__, "meshes.jl"))
 include(joinpath(@__DIR__, "ferrite", "problems.jl"))
 import .FerriteRef as FR

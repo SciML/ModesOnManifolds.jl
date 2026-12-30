@@ -12,9 +12,8 @@ Another backend is chosen per plan with the `fft` keyword, which takes a module:
 | `CUDA.CUFFT` | cuFFT, `CuArray` only | `using CUDA` |
 | `AbstractFFTs` | whatever the array type defines through AbstractFFTs | that package |
 
-Loading FFTW or CUDA alone changes nothing. `plan` for `TorusDomain`,
-`SphereDomain` and `CylinderDomain` takes the keyword; plans built on top of
-those (ball, annulus, vector, hypersphere) always use FFTL.
+Loading FFTW or CUDA alone changes nothing. `plan` takes the keyword for every
+domain except `AnnulusDomain`, which does its angular transform with a matrix.
 
 Any module with `plan_rfft` and `plan_brfft` works. In more than three
 dimensions on device arrays, backends other than FFTL are composed from blocks of

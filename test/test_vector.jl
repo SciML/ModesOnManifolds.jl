@@ -2,17 +2,15 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module VectorTests
 
 using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf, Random
+using ..TestUtils: final, maxdiff, orders
 
 maxmod(x) = maximum(abs, x)
 maxmod(x::Tuple) = maximum(maxmod, x)
-maxdiff(x, y) = maximum(abs, x .- y)
-maxdiff(x::Tuple, y::Tuple) = maximum(map(maxdiff, x, y))
-orders(e) = log2.(e[1:end-1] ./ e[2:end])
-final(prob, U0, T; kw...) = solve(prob, U0, (0.0, T); kw...).u[end]
 
 function convergence(title, dts, errors)
     @printf("%s\n    %10s %12s %7s\n", title, "dt", "max error", "order")

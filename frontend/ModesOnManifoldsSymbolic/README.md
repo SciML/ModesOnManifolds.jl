@@ -9,8 +9,10 @@ and `symbolic_discretize` returns `(problem, tspan)`. The work is done by the sp
 Fourier modes, with exponential time differencing that treats the constant-coefficient linear
 part exactly.
 
-FFTs are done by [FFTL](https://github.com/tknopp/FFTL.jl) (MIT). To use FFTW (GPL) instead, load
+FFTs are done by [FFTL](https://github.com/tknopp/FFTL.jl). To use FFTW instead, load
 it yourself and pass `plan_kwargs = (; fft = FFTW)` to `SpectralDiscretization`.
+
+`using ModelingToolkitBase` in place of `ModelingToolkit` below is enough.
 
 Gray–Scott on a sphere:
 
@@ -39,7 +41,7 @@ sol(2000.0, 0.0, 0.0, 1.0; dv = v(t, x, y, z))    # v at the north pole
 
 | domain | bind | derivatives you can write |
 |---|---|---|
-| `FlatTorus(Lx[, Ly[, Lz]])` or `FlatTorus(lattice)` | Cartesian `(x, ...)` | `Differential(x)` to any order, `Δ`, `∇`, `div` |
+| `FlatTorus(Lx[, Ly, ...])`, any dimension, or `FlatTorus(lattice)` | Cartesian `(x, ...)` | `Differential(x)` to any order, `Δ`, `∇`, `div` |
 | `RoundSphere()` | `(θ, φ)` | `Δ`, `∇`, `div`, any order of `∂φ`, one first `∂θ` |
 | `RoundSphere()` | `(x, y, z)` on the unit sphere | `Δ`, `∇`, `div` |
 | `RoundSphere(n)` | `(θ1, ..., θ_{n-1}, φ)` | `Δ`, `∇`, `div`, any order of `∂φ`, single first `∂θj` |

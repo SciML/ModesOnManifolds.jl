@@ -5,10 +5,9 @@ using OrdinaryDiffEqExponentialRK: OrdinaryDiffEqExponentialRK
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
-maxdiff(x, y) = maximum(abs, x .- y)
-final(prob, U0, T; kw...) = solve(prob, U0, (0.0, T); kw...).u[end]
-orders(errors) = log2.(errors[1:end-1] ./ errors[2:end])
+using .TestUtils: final, maxdiff, orders
 
 heat(p, κ) = SpectralProblem(p, 1; symbol = (λ, ds, κ) -> (κ * λ,), params = κ)
 wave(p, c) = SpectralProblem(p, 2; symbol = (λ, ds, c) -> ((0, 1), (c^2 * λ, 0)), params = c)

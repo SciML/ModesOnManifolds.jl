@@ -55,7 +55,7 @@ lap2(f) = Dx(Dx(f)) + Dy(Dy(f))
     prob, sol = run("heat 2D", sys, SpectralDiscretization(T2, t; n = 16); dt = 1.0)
     X, Y = sol[x], sol[y]'
     @test maxdiff(final(sol, U), @.(exp(-6.4) * cos(8X) + exp(-0.4) * sin(2Y))) < 1e-12
-    @test keys(prob.exact[(1, 1)]) == Set([(1, 0, 0, 0)])
+    @test keys(prob.exact[(1, 1)]) == Set([(1, 0, 0)])
 
     sys = sphere_system([Dt(S) ~ κ * Δ(S)], [u(0, θ, φ) ~ cos(θ)], [S], [κ => 0.1])
     prob, sol = run("heat sphere", sys, SpectralDiscretization(S2, t; L = 15); dt = 1.0)
@@ -64,7 +64,7 @@ lap2(f) = Dx(Dx(f)) + Dy(Dy(f))
     @test sol(1.0, 0.7, 2.0; dv = S) ≈ exp(-0.2) * cos(0.7) atol = 1e-12
 
     # ambient coordinates of the sphere
-    a, b, z = ModelingToolkit.@variables a b z
+    a, b, z = @variables a b z
     w = u(t, a, b, z)
     sys = PDESystem([Dt(w) ~ Δ(w)], [u(0, a, b, z) ~ a * b], [(a, b, z) ∈ S2, t ∈ Interval(0.0, 0.1)],
         [t, a, b, z], [w]; name = :xyz)
@@ -144,7 +144,7 @@ end
         [u(0, x) ~ sin(x)], [x ∈ FlatTorus(2π), t ∈ Interval(0.0, 0.5)], [t, x], [u(t, x)]; name = :vc)
     prob, sol = run("variable diffusion", sys, SpectralDiscretization(FlatTorus(2π), t; n = 16); dt = 0.002)
     @test maxdiff(final(sol, u(t, x)), exp(-0.5) .* sin.(sol[x])) < 1e-8
-    @test prob.exact[(1, 1)] == Dict((1, 0, 0, 0) => 2.0)
+    @test prob.exact[(1, 1)] == Dict((1, 0) => 2.0)
 end
 
 @testset "Burgers against a fine reference" begin
@@ -274,7 +274,13 @@ function allocations(prob)
 end
 
 @testset "nonlinear! is allocation free, isbits and runs on JLArray" begin
+    @variables x1 x2 x3 x4
+    T4 = FlatTorus(2π, 3, 4, 5)
+    W = u(t, x1, x2, x3, x4)
+    burgers4 = PDESystem([Dt(W) ~ Δ(W) - W * Differential(x4)(W)], [u(0, x1, x2, x3, x4) ~ sin(x1) * cos(2π * x4 / 5)],
+        [(x1, x2, x3, x4) ∈ T4, t ∈ Interval(0.0, 0.01)], [t, x1, x2, x3, x4], [W]; name = :b4)
     cases = [
+        ("Burgers-like 4D", burgers4, T4, (; n = 6)),
         ("Burgers-like", torus_system([Dt(U) ~ lap2(U) - U * Dx(U) + sin(x) * cos(t)], [u(0, x, y) ~ sin(x) * cos(y)], [U]; T = 0.1), T2, (; n = 32)),
         ("Cahn-Hilliard", torus_system([Dt(U) ~ Δ(U^3 - U - 0.01 * Δ(U))], [u(0, x, y) ~ 0.2 * cos(2x) * cos(y)], [U]; T = 0.01), T2, (; n = 32)),
         ("sphere Δ", sphere_system([Dt(S) ~ 0.1 * Δ(S) + (1 + cos(θ)) * Δ(S) * 0.1 - S^3], [u(0, θ, φ) ~ cos(θ)], [S]; T = 0.1), S2, (; L = 15)),
@@ -334,7 +340,7 @@ end
 
 @testset "ambient coordinates and model coordinates of surfaces" begin
     Ω = CurvedSurface(p -> radial_embedding(p, blob))
-    a, b, z = ModelingToolkit.@variables a b z
+    a, b, z = @variables a b z
     w = u(t, a, b, z)
     sys = PDESystem([Dt(w) ~ Δ(w) + z], [u(0, a, b, z) ~ z], [(a, b, z) ∈ Ω, t ∈ Interval(0.0, 0.1)],
         [t, a, b, z], [w]; name = :amb)
@@ -360,7 +366,7 @@ end
 end
 
 @testset "3D torus, coupled linear fields, Float32" begin
-    z, = ModelingToolkit.@variables z
+    z, = @variables z
     T3 = FlatTorus(2π, 2π, 2π)
     w = u(t, x, y, z)
     Dz = Differential(z)
@@ -629,6 +635,122 @@ end
     @test rejects(() -> CurvedSurface(cartesian_nodes; model = S3), "2-sphere")
 end
 
+# `Dt(W) ~ rhs` with initial value `u0`, on coordinates `xs` of `Ω`.
+closed_system(Ω, xs, w, rhs, u0; T = 1.0) = PDESystem([Dt(w(t, xs...)) ~ rhs], [w(0, xs...) ~ u0],
+    [Tuple(xs) ∈ Ω, t ∈ Interval(0.0, T)], [t; xs], [w(t, xs...)]; name = :closed)
+# How far the solution moves from initial data that should be stationary.
+function drift(sys, disc, W)
+    sol = solve(discretize(sys, disc); dt = 0.02)
+    return maxdiff(final(sol, W), selectdim(sol[W], 1, 1))
+end
+
+@testset "flat torus in $(length(lengths)) dimensions" for (lengths, n) in (
+        ((2π, 3, 4, 5), (6, 8, 6, 10)), ((2π, 3, 4, 5, 7), (6, 4, 6, 4, 8)))
+    d = length(lengths)
+    @variables x1 x2 x3 x4 x5 w(..)
+    xs = [x1, x2, x3, x4, x5][1:d]
+    ∂ = Differential.(xs)
+    W = w(t, xs...)
+    Ω = FlatTorus(lengths...)
+    disc = SpectralDiscretization(Ω, t; n)
+    # different in every direction, so that a lost or exchanged coordinate shows
+    k = [2π * (1 + isodd(j)) / lengths[j] for j in 1:d]
+    k[4] = 2π / lengths[4]
+    κ, c = [0.01j for j in 1:d], [0.3j for j in 1:d]
+    phase = sum(k .* xs)
+
+    linear = sum(κ[j] * ∂[j](∂[j](W)) - c[j] * ∂[j](W) for j in 1:d)
+    prob, sol = run("linear $(d)D", closed_system(Ω, xs, w, linear, sin(phase)), disc; dt = 1.0)
+    @test prob.problem.nonlinear! === nothing
+    decay = exp(-sum(κ .* k .^ 2))
+    grid = Iterators.product((sol[xi] for xi in xs)...)
+    @test maxdiff(final(sol, W), [decay * sin(sum(k .* (X .- c))) for X in grid]) < 1e-12
+    point = 0.1 .* (1:d)
+    @test sol(1.0, point...; dv = W) ≈ decay * sin(sum(k .* (point .- c))) atol = 1e-12
+
+    # Σ ∂j² is recognised as Δ, and only the full sum is
+    operator(rhs) = only(values(discretize(closed_system(Ω, xs, w, rhs, sin(phase)), disc).exact))
+    @test operator(sum(∂[j](∂[j](W)) for j in 1:d)) == Dict((1, zeros(Int, d)...) => 1.0)
+    @test length(operator(sum(∂[j](∂[j](W)) for j in 1:d-1))) == d - 1
+    @test occursin("∂_$(xs[d])^1", sprint(show, first(symbolic_discretize(closed_system(Ω, xs, w, ∂[d](W), sin(phase)), disc))))
+
+    balance = Δ(W) + sum(abs2, k) * W           # vanishes for the initial data
+    still(rhs) = drift(closed_system(Ω, xs, w, balance + rhs, sin(phase); T = 0.2), disc, W)
+    @test still(W * ∂[d](W) - k[d] * sin(phase) * cos(phase)) < 1e-10
+    @test still(∂[d](W)^2 - k[d]^2 * cos(phase)^2) < 1e-10
+    @test still(∇(W) ⋅ ∇(W) - sum(abs2, k) * cos(phase)^2) < 1e-10
+    @test still(∂[d](W^2) - 2W * ∂[d](W)) < 1e-10
+end
+
+@testset "coordinates from an array variable" begin
+    @variables x1 x2 x3 x4 y[1:4] w(..)
+    Ω = FlatTorus(2π, 3, 4, 5)
+    function solved(xs)
+        W = w(t, xs...)
+        rhs = 0.1 * Δ(W) - cos(2π * xs[4] / 5) * W * Differential(xs[4])(W) + 0.1 * sin(xs[1])
+        prob = discretize(closed_system(Ω, xs, w, rhs, sin(xs[1]) * cos(2π * xs[4] / 5); T = 0.1), SpectralDiscretization(Ω, t; n = 6))
+        return prob, final(solve(prob; dt = 0.02))
+    end
+    (named, a), (entries, b) = solved([x1, x2, x3, x4]), solved(collect(y))
+    @test named.oversample == entries.oversample == 2     # the coordinate counts as a degree
+    @test maxdiff(a, b) < 1e-12
+end
+
+@testset "skew torus" begin
+    lattice = 2π .* [1.0 0.5; 0.2 0.9]
+    Ω = FlatTorus(lattice)
+    disc = SpectralDiscretization(Ω, t; n = (12, 16))
+    k = 2π * (lattice' \ [1, 2])
+    c = [0.7, -0.3]
+    phase = k[1] * x + k[2] * y
+    system(rhs; T = 1.0) = closed_system(Ω, [x, y], u, rhs, sin(phase); T)
+    prob, sol = run("skew torus", system(0.1 * Dx(Dx(U)) + 0.04 * Dx(Dy(U)) + 0.2 * Dy(Dy(U)) - c[1] * Dx(U) - c[2] * Dy(U)), disc; dt = 1.0)
+    @test prob.problem.nonlinear! === nothing
+    @test size(sol[x]) == gridsize(prob.plan)
+    decay = exp(-0.1 * k[1]^2 - 0.04 * k[1] * k[2] - 0.2 * k[2]^2)
+    @test maxdiff(final(sol, U), @.(decay * sin(k[1] * (sol[x] - c[1]) + k[2] * (sol[y] - c[2])))) < 1e-12
+    @test sol(1.0, 0.3, 0.4; dv = U) ≈ decay * sin(k[1] * (0.3 - c[1]) + k[2] * (0.4 - c[2])) atol = 1e-12
+    rhs = lap2(U) + sum(abs2, k) * U + U * Dy(U) - k[2] * sin(phase) * cos(phase)
+    @test drift(system(rhs; T = 0.2), disc, U) < 1e-10
+end
+
+@testset "hypersphere S^4" begin
+    S4 = RoundSphere(4)
+    @variables θ1 θ2 θ3 z1 z2 z3 z4 z5 w(..)
+    angles = [θ1, θ2, θ3, φ]
+    W = w(t, angles...)
+    disc = SpectralDiscretization(S4, t; L = 5)
+    ring = sin(θ1) * sin(θ2) * sin(θ3)
+    # degree 1 has λ = -4, degree 2 has λ = -10; ∂φ turns the harmonics in φ
+    system(rhs, u0; T = 1.0) = closed_system(S4, angles, w, rhs, u0; T)
+    prob, sol = run("heat S^4", system(0.1 * Δ(W) - 0.5 * Dφ(W), cos(θ1) + ring^2 * cos(φ) * sin(φ)), disc; dt = 1.0)
+    @test prob.problem.nonlinear! === nothing
+    exact(a, b, c, f) = exp(-0.4) * cos(a) + exp(-1) * (sin(a) * sin(b) * sin(c))^2 * sin(2f - 1) / 2
+    @test maxdiff(final(sol, W), [exact(X...) for X in Iterators.product((sol[a] for a in angles)...)]) < 1e-12
+    @test sol(1.0, 0.7, 1.1, 0.4, 2.0; dv = W) ≈ exact(0.7, 1.1, 0.4, 2.0) atol = 1e-12
+
+    still(rhs, u0) = drift(system(Δ(W) + 4W + rhs, u0; T = 0.2), SpectralDiscretization(S4, t; L = 5, oversample = 2), W)
+    @test still(Differential(θ3)(W) + ring, sin(θ1) * sin(θ2) * cos(θ3)) < 1e-10
+    @test still(W * Dφ(W) + ring^2 * sin(φ) * cos(φ), ring * cos(φ)) < 1e-10
+    @test still(∇(W) ⋅ ∇(W) - sin(θ1)^2, cos(θ1)) < 1e-10
+
+    # ambient coordinates of R^5
+    zs = [z1, z2, z3, z4, z5]
+    a = w(t, zs...)
+    sol = solve(discretize(closed_system(S4, zs, w, 0.1 * Δ(a), z1 * z2 + z5), disc); dt = 1.0)
+    @test maxdiff(final(sol, a), exp(-1) .* sol[z1] .* sol[z2] .+ exp(-0.4) .* sol[z5]) < 1e-12
+end
+
+@testset "user symbols named like placeholders" begin
+    @parameters q1 q2
+    disc = SpectralDiscretization(T2, t; n = 8)
+    sys = torus_system([Dt(U) ~ -q1 * U^2 + 0 * q2 * U], [u(0, x, y) ~ 1 + 0 * x], [U], [q1 => 2.0, q2 => 5.0])
+    prob = discretize(sys, disc)
+    @test all(isapprox.(final(solve(prob; dt = 0.002), U), 1 / 3; atol = 1e-8))
+    # equal systems share their compiled kernels
+    @test typeof(discretize(sys, disc).problem.nonlinear!) === typeof(prob.problem.nonlinear!)
+end
+
 @testset "live parameters" begin
     @parameters a ν p A
     disc = SpectralDiscretization(T2, t; n = 16)
@@ -644,7 +766,7 @@ end
     other = remake(prob; p = [2.0, 0.0])
     @test maxdiff(final_of(other)[2], exp(-2) .* sin.(sol[x])) < 1e-12
     @test maxdiff(final_of(remake(prob; p = [a => 2.0]))[2], exp(1) .* sin.(sol[x])) < 1e-12
-    @test other.exact[(1, 1)][(1, 0, 0, 0)] == 2.0 && prob.p == [1.0, 0.5]
+    @test other.exact[(1, 1)][(1, 0, 0)] == 2.0 && prob.p == [1.0, 0.5]
 
     # nonlinear term, initial condition; nothing is compiled again
     sys = torus_system([Dt(U) ~ -a * U^2], [u(0, x, y) ~ A], [U], [a => 1.0, A => 1.0])
@@ -687,9 +809,25 @@ end
     @test maxdiff(sol[u(x, y)], -0.5 .* sin.(sol[x]) .* one.(sol[y]')) < 1e-12
 end
 
-@testset "no FFTW (GPL) is loaded" begin
+@testset "no FFTW is loaded" begin
     @test !any(k -> startswith(k.name, "FFTW"), keys(Base.loaded_modules))
     @test SpectralETDRK4() isa SciMLBase.AbstractODEAlgorithm
+end
+
+# The other tests have all of ModelingToolkit loaded.
+@testset "ModelingToolkitBase is enough" begin
+    code = raw"""
+    using ModesOnManifoldsSymbolic, ModelingToolkitBase, DomainSets
+    using ModelingToolkitBase: t_nounits as t, D_nounits as Dt
+    @variables x y u(..)
+    U, Ω = u(t, x, y), FlatTorus(2π, 2π)
+    @named heat = PDESystem([Dt(U) ~ Δ(U)], [u(0, x, y) ~ sin(x)],
+        [(x, y) ∈ Ω, t ∈ Interval(0.0, 1.0)], [t, x, y], [U])
+    sol = solve(discretize(heat, SpectralDiscretization(Ω, t; n = 8)); dt = 1.0)
+    print(maximum(abs, sol[U][end, :, :] .- exp(-1) .* sin.(sol[x])) < 1e-12)
+    """
+    project = dirname(Base.active_project())
+    @test read(`$(Base.julia_cmd()) --startup-file=no --project=$project -e $code`, String) == "true"
 end
 
 @testset "README example" begin

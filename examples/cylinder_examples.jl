@@ -4,7 +4,6 @@
 # Run: julia --project=bench -t 4 examples/cylinder_examples.jl
 
 using ModesOnManifolds, CairoMakie, LinearAlgebra, Printf
-using FFTW  # CPU transforms; not a dependency of ModesOnManifolds
 
 R, H = 0.5, 3.5
 k_r, k_z, c = 2.0, 200.0, 3.0

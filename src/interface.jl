@@ -7,7 +7,7 @@
 #
 # All plan fields are arrays of the plan's backend (`Array`, `CuArray`,
 # `JLArray`). Transforms must use only broadcasting, `mul!`, reductions and
-# AbstractFFTs plans, never scalar indexing, so that one code path runs on CPU
+# FFT plans, never scalar indexing, so that one code path runs on CPU
 # and GPU.
 
 export AbstractSpectralDomain, AbstractSpectralPlan
@@ -28,7 +28,9 @@ function plan end
 function analyze end
 "`synthesize(p, a)`: complex coefficients to real grid values."
 function synthesize end
+"`analyze!(a, p, u)`: `analyze` into the existing coefficient array `a`, which is returned."
 function analyze! end
+"`synthesize!(u, p, a)`: `synthesize` into the existing grid array `u`, which is returned."
 function synthesize! end
 
 """
@@ -44,10 +46,36 @@ function laplacian_eigenvalues end
 function nodes end
 "`quadrature_weights(p)`: array broadcastable to `gridsize(p)`; `sum(w .* u)` integrates `u` over the domain."
 function quadrature_weights end
+"`gridsize(p)`: size of the grid arrays of the plan, as a tuple."
 function gridsize end
+"`coeffsize(p)`: size of the coefficient arrays of the plan, as a tuple."
 function coeffsize end
 
+"`integrate(p, u)`: integral of the grid field `u` over the domain."
 integrate(p::AbstractSpectralPlan, u) = sum(quadrature_weights(p) .* u)
+
+analyze(p::AbstractSpectralPlan, u) = analyze!(similar(u, Complex{eltype(laplacian_eigenvalues(p))}, coeffsize(p)), p, u)
+synthesize(p::AbstractSpectralPlan, a) = synthesize!(similar(a, eltype(laplacian_eigenvalues(p)), gridsize(p)), p, a)
+
+function _check_sizes(p, u, a)
+    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
+    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+end
+
+# A host table on the backend. Entries that would lead to denormals in the kernels are set to zero.
+_table(::Type{ArrayType}, ::Type{T}, x) where {ArrayType, T} = ArrayType(T.(ifelse.(abs.(x) .< sqrt(floatmin(T)), 0.0, x)))
+
+# Solves (λ - shift) x = a in place, with x = 0 where λ = shift.
+function _divide_shifted!(a, λ, shift)
+    s = eltype(λ)(shift)
+    return a .= ifelse.(λ .== s, zero(eltype(a)), a ./ (λ .- s))
+end
+
+function _warn_mean(what, mean, data...)
+    abs(mean) > sqrt(eps(typeof(mean))) * maximum(x -> maximum(abs, x), data) &&
+        @warn "$what has a non-zero mean, which is ignored" mean
+    return nothing
+end
 
 # Differential primitives. These are what a symbolic frontend lowers a PDE to:
 # every term is either a constant-coefficient invariant operator (handled

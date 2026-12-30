@@ -6,7 +6,6 @@
 
 using LinearAlgebra, Printf, JSON3, CUDA
 import ModesOnManifolds as HL
-using FFTW  # CPU transforms; not a dependency of ModesOnManifolds
 include(joinpath(@__DIR__, "meshes.jl"))
 CUDA.allowscalar(false)
 BLAS.set_num_threads(1)

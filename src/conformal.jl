@@ -29,6 +29,7 @@ struct ParametricSurface{P<:AbstractSpectralPlan,A,T}
 end
 
 _dot3(a, b) = a[1] .* b[1] .+ a[2] .* b[2] .+ a[3] .* b[3]
+_cross(a, b) = (a[2] .* b[3] .- a[3] .* b[2], a[3] .* b[1] .- a[1] .* b[3], a[1] .* b[2] .- a[2] .* b[1])
 
 """
     ParametricSurface(plan, X, Y, Z; conformal_tol = sqrt(eps))
@@ -45,11 +46,7 @@ function ParametricSurface(p::AbstractSpectralPlan, X, Y, Z; conformal_tol = not
     derivatives = map(u -> gradient(p, analyze(p, u)), positions)
     length(derivatives[1]) == 2 || throw(ArgumentError("a surface needs a two-dimensional model domain"))
     E1, E2 = map(d -> d[1], derivatives), map(d -> d[2], derivatives)
-    cross = (
-        E1[2] .* E2[3] .- E1[3] .* E2[2],
-        E1[3] .* E2[1] .- E1[1] .* E2[3],
-        E1[1] .* E2[2] .- E1[2] .* E2[1],
-    )
+    cross = _cross(E1, E2)
     ρ = sqrt.(_dot3(cross, cross))
     minimum(ρ) > 0 || throw(ArgumentError("the embedding is degenerate at some grid point"))
     T = eltype(ρ)
@@ -64,11 +61,15 @@ function ParametricSurface(p::AbstractSpectralPlan, X, Y, Z; conformal_tol = not
         conformal, T(defect), T.(bounds))
 end
 
+"`area_factor(S)`: grid array `ρ`, the area of the surface per unit area of the model domain."
 area_factor(S::ParametricSurface) = S.area_factor
+"`conformality_defect(S)`: largest entry of `|G - ρI| / ρ` over the grid, zero for a conformal embedding."
 conformality_defect(S::ParametricSurface) = S.defect
 "`surface_integrate(S, u)`: ∫ u ρ dA_0 of the grid field `u`."
 surface_integrate(S::ParametricSurface, u) = integrate(S.plan, u .* S.area_factor)
+"`surface_area(S)`: area of the surface."
 surface_area(S::ParametricSurface) = integrate(S.plan, S.area_factor)
+"`surface_mean(S, u)`: mean of the grid field `u` over the surface."
 surface_mean(S::ParametricSurface, u) = surface_integrate(S, u) / surface_area(S)
 
 # ρ G^-1 applied to a model-frame vector (g1, g2).
@@ -128,6 +129,8 @@ _inner(w, x, y) = sum(w .* real.(conj.(x) .* y))
 _resolved(p::SpherePlan) = laplacian_eigenvalues(p) .!= 0
 _resolved(p::TorusPlan) = reduce((x, y) -> x .| y, map(s -> s .!= 0, values(derivative_symbols(p))))
 
+_solve_tolerance(S) = sqrt(eps(typeof(S.defect)))^(3 // 2)
+
 # Preconditioned conjugate gradients for a self-adjoint positive operator, with
 # the preconditioner r -> r ./ d (zero where d == 0). Overwrites x.
 function _pcg!(x, apply, b, d, w; rtol, maxiter)
@@ -159,6 +162,15 @@ function _flux_scale(S)
     return sum(ρ .* (i11 .+ i22)) / (2 * length(ρ))
 end
 
+# Solves K a = b over the resolved modes, from the starting value in `a`.
+function _solve_stiffness!(a, S, b; rtol, maxiter)
+    p = S.plan
+    resolved = _resolved(p)
+    restrict(x) = ifelse.(resolved, x, zero(eltype(x)))
+    d = .-_flux_scale(S) .* laplacian_eigenvalues(p)
+    return _pcg!(a, x -> restrict(_stiffness(S, x)), restrict(b), d, _mode_weights(p); rtol, maxiter)
+end
+
 """
     surface_poisson(S, f; rtol, maxiter = 500) -> (; u, iterations)
 
@@ -167,22 +179,14 @@ solution and is dropped, with a warning if it is not negligible. Direct when the
 surface is conformal (`iterations = 0`), otherwise conjugate gradients
 preconditioned by the model Laplacian.
 """
-function surface_poisson(S::ParametricSurface, f; rtol = sqrt(eps(typeof(S.defect)))^(3 // 2), maxiter = 500)
+function surface_poisson(S::ParametricSurface, f; rtol = _solve_tolerance(S), maxiter = 500)
     p = S.plan
     mean = surface_mean(S, f)
-    abs(mean) > sqrt(eps(typeof(S.defect))) * maximum(abs, f) &&
-        @warn "surface_poisson: right-hand side has non-zero surface mean, which is ignored" mean
+    _warn_mean("surface_poisson: right-hand side", mean, f)
     λ = laplacian_eigenvalues(p)
-    resolved = _resolved(p)
-    d = ifelse.(resolved, .-_flux_scale(S) .* λ, zero(eltype(λ)))
     b = analyze(p, S.area_factor .* (f .- mean))
-    b .= ifelse.(resolved, b, zero(eltype(b)))
-    a = ifelse.(d .== 0, zero(eltype(b)), b ./ d)
-    iterations = 0
-    if !S.conformal
-        restricted(x) = ifelse.(resolved, _stiffness(S, x), zero(eltype(x)))
-        iterations = _pcg!(a, restricted, b, d, _mode_weights(p); rtol, maxiter)
-    end
+    a = ifelse.(_resolved(p) .& (λ .!= 0), b ./ (.-_flux_scale(S) .* λ), zero(eltype(b)))
+    iterations = S.conformal ? 0 : _solve_stiffness!(a, S, b; rtol, maxiter)
     u = synthesize(p, a)
     u .-= surface_mean(S, u)
     return (; u, iterations)
@@ -267,12 +271,12 @@ tolerance. Returns the final grid fields and the largest number of conjugate
 gradient iterations taken by one solve.
 """
 function surface_imex(S::ParametricSurface, U0::Tuple, tspan; dt, diffusion, reaction! = nothing,
-        params = nothing, rtol = sqrt(eps(typeof(S.defect)))^(3 // 2), maxiter = 500)
+        params = nothing, rtol = _solve_tolerance(S), maxiter = 500)
     p = S.plan
     NF = length(U0)
     length(diffusion) == NF || throw(DimensionMismatch("expected $NF diffusion coefficients"))
     t0, tf = float.(tspan)
-    n = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
+    n = _step_count(t0, tf, dt)
     λ = laplacian_eigenvalues(p)
     T = eltype(λ)
     h = T((tf - t0) / n)
@@ -323,10 +327,10 @@ metric, and without reaction it conserves `∫ (v² + diffusion |∇_g u|²) / 2
 the solver tolerance. `reaction!` has the `surface_problem` signature.
 """
 function surface_second_order(S::ParametricSurface, u0, v0, tspan; dt, diffusion, reaction! = nothing,
-        params = nothing, rtol = sqrt(eps(typeof(S.defect)))^(3 // 2), maxiter = 500)
+        params = nothing, rtol = _solve_tolerance(S), maxiter = 500)
     p = S.plan
     t0, tf = float.(tspan)
-    n = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
+    n = _step_count(t0, tf, dt)
     λ = laplacian_eigenvalues(p)
     T = eltype(λ)
     h, κ = T((tf - t0) / n), T(diffusion)

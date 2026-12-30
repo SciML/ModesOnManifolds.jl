@@ -103,10 +103,9 @@ the final code, 2026-12-30) and `cost.jl`:
 - Cost: 1 to 8% more time per step (4 threads, machine loaded). One more weight array (7 instead of 6), no more φ
   evaluations and no more work arrays: 6 to 10% more memory in the stepper.
 
-## Planned consolidation: radial code of the balls
+## Radial basis
 
-`src/hyperball.jl` repeats about 100 lines of `src/ball.jl` with the dimension `d` free: the recurrence, the
-radial polynomials, the diagonalisation per degree and the Gauss–Radau rule, and also the logic of
-`solve_poisson` and `harmonic_extension`. For `d = 3` they agree to round-off (tested). `ball.jl` can call
-the `_hyperball_*` functions with `d = 3`; until then a fix in one file belongs in the other.
-
+`src/radial.jl` holds the recurrence, the radial polynomials, the diagonalisation per degree and the Gauss–Radau
+rule for any dimension `d >= 2`, used by the cylinder (`d = 2`), `ball.jl` (`d = 3`) and `hyperball.jl`, and the
+wall data and Poisson solver that the two ball plans share. The disc keeps its own diagonalisation
+(`_cylinder_modes`) and quadrature (`_cylinder_disc_rule`), which are different algorithms.

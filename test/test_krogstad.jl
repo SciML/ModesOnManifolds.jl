@@ -7,21 +7,16 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module KrogstadTests
 
 using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf, Random
+using ..TestUtils: DeviceArray, maxdiff, orders
 
-const USE_CUDA = "--cuda" in ARGS
-USE_CUDA && @eval using CUDA
-USE_CUDA && CUDA.allowscalar(false)
-const DeviceArray = USE_CUDA ? CUDA.CuArray : JLArray
 const M = ModesOnManifolds
 
-maxdiff(x, y) = maximum(abs, x .- y)
-maxdiff(x::Tuple, y::Tuple) = maximum(map(maxdiff, x, y))
 final(prob, U0, T; alg = SpectralETDRK4K(), kw...) = solve(prob, U0, (0.0, T); alg, kw...).u[end]
-orders(errors) = log2.(errors[1:(end - 1)] ./ errors[2:end])
 
 # Orders from the errors at the end of [0, 1] against the exact solution.
 function convergence(name, prob, exact; steps = (8, 16, 32, 64), kw...)

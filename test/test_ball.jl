@@ -2,17 +2,16 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 
 module BallTests
 
 using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf
+using ..TestUtils: TestUtils, final, maxdiff, orders, show_errors
 
-maxdiff(x, y) = maximum(abs, x .- y)
 ball(L, boundary = :dirichlet; ArrayType = Array, T = Float64, kw...) =
     plan(BallDomain(L; boundary, kw...), ArrayType, T)
-final(prob, U0, T; kw...) = solve(prob, U0, (0.0, T); kw...).u[end]
-orders(errs) = [log2(errs[i] / errs[i + 1]) for i in 1:(length(errs) - 1)]
 
 # Spherical Bessel functions by upward recurrence, in extended precision because
 # the recurrence loses digits below the turning point. Independent of src/ball.jl.
@@ -27,23 +26,7 @@ function sphericalbessel(l, x)
 end
 dsphericalbessel(l, x) = l / big(x) * sphericalbessel(l, x) - sphericalbessel(l + 1, x)
 
-# First `count` positive roots of f by scanning and bisection.
-function roots(f, count)
-    found, x, step = BigFloat[], big"0.3", big"0.05"
-    while length(found) < count
-        lo, hi = x, x + step
-        if sign(f(lo)) != sign(f(hi))
-            for _ in 1:100
-                mid = (lo + hi) / 2
-                sign(f(mid)) == sign(f(lo)) ? (lo = mid) : (hi = mid)
-            end
-            push!(found, lo)
-        end
-        x += step
-    end
-    return found
-end
-
+roots(f, count) = TestUtils.roots(f, count; start = big"0.3", step = big"0.05")
 wall_function(l, α) = isinf(α) ? x -> sphericalbessel(l, x) : x -> x * dsphericalbessel(l, x) + α * sphericalbessel(l, x)
 
 # Smooth fields with exact derivatives.
@@ -109,6 +92,13 @@ end
         @printf("  L=%3d  round trip %.1e  Parseval %.1e\n", L, round_trip, parseval)
         @test round_trip < 1e-10 && parseval < 1e-11
     end
+end
+
+@testset "kernels = :loops is the default on Array" begin
+    default, loops = ball(8), plan(BallDomain(8); kernels = :loops)
+    @test typeof(loops) == typeof(default)
+    u = smooth.(cartesian_nodes(default)...)
+    @test analyze(loops, u) == analyze(default, u)
 end
 
 @testset "generic kernels agree with the loops" begin
@@ -381,7 +371,6 @@ end
     println("                                    max(G⁻¹)   split, c = max(G⁻¹)          split, c = 0.55 max(G⁻¹)")
     cases = (("ellipsoid", ellipsoid), ("star, s = 0.6", p -> star(p; s = 0.6)), ("surface only, s = 1", p -> star_surface(p; s = 1.0)))
     split(S, u0, λ, n, c) = maxdiff(final(solid_problem(S, 1; diffusion = (1.0,), c = c * S.bounds[2]), (u0,), 1 / λ; dt = 1 / (λ * n))[1], exp(-1) .* u0)
-    show_errors(errs) = join((@sprintf("%.1e", e) for e in errs), "  ")
     steps = (4, 16, 64)
     for (name, geometry) in cases, boundary in (:dirichlet, :neumann)
         S = geometry(ball(16, boundary; oversample = 3 // 2))

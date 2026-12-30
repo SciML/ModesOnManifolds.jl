@@ -189,16 +189,17 @@ end
 # Solves `scale * Dt^n u + rest = 0` and sorts `rest` into the state.
 function evolution_equation!(state, c, i, eq, split)
     names = c.calls
-    (collect(keys(split.time)) == [(i, IDENTITY)] && !iszero(split.time[(i, IDENTITY)])) || fail(
+    id = unit(c, 0)
+    (collect(keys(split.time)) == [(i, id)] && !iszero(split.time[(i, id)])) || fail(
         "unsupported equation `$eq`: its highest time derivative must appear alone, with a constant coefficient (no mass matrices)")
-    factor = -1 / split.time[(i, IDENTITY)]
+    factor = -1 / split.time[(i, id)]
     row = get(c.velocity, i, i)
-    haskey(c.velocity, i) && (state.exact[(i, row)] = Dict{Monomial,Any}(IDENTITY => 1.0))
+    haskey(c.velocity, i) && (state.exact[(i, row)] = Dict{Monomial,Any}(id => 1.0))
     pointwise_terms = Num[factor * term for term in split.pointwise]
     for ((j, m), v) in split.exact
         value = factor * v
         iszero(value) && continue
-        if c.geometry === :surface && !(m == IDENTITY || m == unit(1))
+        if c.geometry === :surface && !(m == id || m == unit(c, 1))
             m[1] > 0 && fail("unsupported operator in the equation for `$(names[i])`: a surface supports Δ once (no Δ², no ∂φΔ)")
             push!(pointwise_terms, value * apply!(c, m, j))
         else
@@ -218,7 +219,7 @@ function steady_equation!(state, c, eq, split)
     isempty(c.primitives) ||
         fail("unsupported steady equation `$eq`: the unknown may only appear linearly with constant coefficients")
     operator = Dict{Monomial,Any}(m => v for ((_, m), v) in split.exact if !iszero(v))
-    c.geometry !== :surface || keys(operator) == Set((unit(1),)) ||
+    c.geometry !== :surface || keys(operator) == Set((unit(c, 1),)) ||
         fail("unsupported steady equation `$eq`: on a surface only `a Δ(u) ~ f` can be solved")
     state.exact[(i, i)] = operator
     state.remainder[i] = sum(split.pointwise; init = Num(0))

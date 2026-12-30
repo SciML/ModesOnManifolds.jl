@@ -3,10 +3,10 @@
 abstract type ClosedDomain <: DomainSets.Domain{Vector{Float64}} end
 
 """
-    FlatTorus(Lx[, Ly[, Lz]])
+    FlatTorus(Lx[, Ly, ...])
     FlatTorus(lattice::Matrix)
 
-Periodic box (or, from a matrix of basis vectors in its columns, a skew torus).
+Periodic box of any dimension (or, from a matrix of basis vectors in its columns, a skew torus).
 The coordinates bound to it are Cartesian.
 """
 struct FlatTorus <: ClosedDomain

@@ -59,7 +59,7 @@ end
 function SciMLBase.step!(i::SpectralIntegrator)
     i.retcode == SciMLBase.ReturnCode.Default || return i
     a, b = i.stops[i.interval], i.stops[i.interval+1]
-    n = max(1, ceil(Int, (b - a) / i.dt - 1e-8))
+    n = _step_count(a, b, i.dt)
     h = (b - a) / n
     if i.stepper === nothing || !isapprox(h, i.stepper.h; rtol = 100eps(typeof(i.stepper.h)))
         i.stepper = ETDStepper(i.prob.problem, h; alg = i.alg)
@@ -142,7 +142,7 @@ function solve_steady(prob)
     u = if prob.surface === nothing
         Tuple(solve_mode(prob.plan, prob.domain, op, gi) for (op, gi) in zip(operators, g))
     else
-        Tuple(surface_poisson(prob.surface, gi ./ op[unit(1)]).u for (op, gi) in zip(operators, g))
+        Tuple(surface_poisson(prob.surface, gi ./ only(values(op))).u for (op, gi) in zip(operators, g))
     end
     retcode = all(f -> all(isfinite, f), u) ? SciMLBase.ReturnCode.Success : SciMLBase.ReturnCode.Failure
     return SciMLBase.wrap_sol((; u, retcode), attach(prob))

@@ -2,30 +2,18 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module SolidTorusTests
 
 using Test, ModesOnManifolds, LinearAlgebra, Printf
 using ModesOnManifolds: ModesOnManifolds as MM
 using JLArrays: JLArray
+using ..TestUtils: besselj, maxdiff, orders, show_errors, show_orders
 
 BLAS.set_num_threads(min(4, Threads.nthreads()))   # be modest on shared machines
 
-maxdiff(x, y) = maximum(abs, x .- y)
-orders(errs) = [log2(errs[i] / errs[i + 1]) for i in 1:(length(errs) - 1)]
-show_errors(errs) = join((@sprintf("%.1e", e) for e in errs), "  ")
-show_orders(errs) = join((@sprintf("%.2f", o) for o in orders(errs)), "  ")
-
-# Squares of the zeros of J_m, by power series in extended precision and bisection.
-function besselj(m, x)
-    term = (x / 2)^m / factorial(big(m))
-    total = term
-    for k in 1:120
-        term *= -(x / 2)^2 / (k * (k + m))
-        total += term
-    end
-    return total
-end
+# Squares of the zeros of J_m, by bisection.
 function bessel_squares(m, below)
     found, x, step = Float64[], big"0.5", big"0.1"
     while x^2 < below
@@ -296,6 +284,7 @@ end
     @test_throws ArgumentError SolidTorusDomain(4, 4; h_side = -1)
     p = ring(4, 3; Bi = Inf)
     @test_throws ArgumentError wall_load(p; flux = 1.0)
+    @test_throws ArgumentError wall_lift(p; flux = 1.0)
     @test_throws DimensionMismatch wall_load(p; side = zeros(2, 2))
 end
 

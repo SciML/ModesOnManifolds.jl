@@ -1,7 +1,6 @@
 # Mesh-to-sphere map figures. Run: julia --project=bench -t 8 examples/meshmap_demo.jl
 
 using ModesOnManifolds, CairoMakie, LinearAlgebra, Printf
-using FFTW  # CPU transforms; not a dependency of ModesOnManifolds
 
 include(joinpath(@__DIR__, "..", "bench", "meshes.jl"))
 

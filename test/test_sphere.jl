@@ -1,18 +1,13 @@
 # `test/test_sphere.jl --cuda` runs the suite on CuArray instead (bench environment).
-include(joinpath(@__DIR__, "jlarray_fft_shim.jl"))
+include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module SphereTests
 
 using Test, Random, ModesOnManifolds, FFTW, JLArrays
+using ..TestUtils: DeviceArray, USE_CUDA, host, maxabs
 
 JLArrays.allowscalar(false)
-
-const USE_CUDA = "--cuda" in ARGS
-USE_CUDA && @eval using CUDA
-USE_CUDA && CUDA.allowscalar(false)
-
-host(x) = Array(x)
-maxabs(x) = maximum(abs, host(x))
 
 function random_coefficients(L; seed = 1, T = Float64)
     rng = Xoshiro(seed)
@@ -250,7 +245,7 @@ end
 
 else
 
-    @info "CUDA device" CUDA.name(CUDA.device())
+    CuArray = DeviceArray
 
     @testset "sphere: CuArray" begin
         suite(CuArray, :auto)

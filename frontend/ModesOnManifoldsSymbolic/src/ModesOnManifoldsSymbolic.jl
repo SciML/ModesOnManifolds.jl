@@ -5,8 +5,8 @@ domain becomes a `SpectralProblem`. See the README.
 module ModesOnManifoldsSymbolic
 
 using ModesOnManifolds
-using ModesOnManifolds: linear_part, nonlinear_term!, addmul!
-using ModelingToolkit: ModelingToolkit, PDESystem
+using ModesOnManifolds: linear_part, nonlinear_term!, addmul!, _step_count
+using ModelingToolkitBase: ModelingToolkitBase, PDESystem
 using Symbolics: Symbolics, Num, Differential, Equation, @register_symbolic
 using PDEBase: PDEBase
 using SymbolicUtils: SymbolicUtils, iscall, operation, arguments

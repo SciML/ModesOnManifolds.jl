@@ -240,7 +240,7 @@ function flow_pressure(p::TorusPlan, v::Tuple)
     curl = spectral_curl(p, v)
     lamb = if curl isa Tuple
         ω = synthesize_vector(p, curl)
-        (u[2] .* ω[3] .- u[3] .* ω[2], u[3] .* ω[1] .- u[1] .* ω[3], u[1] .* ω[2] .- u[2] .* ω[1])
+        _cross(u, ω)
     else
         ω = synthesize(p, curl)
         (u[2] .* ω, .-u[1] .* ω)
@@ -369,12 +369,3 @@ function maxwell_problem(p::TorusPlan{d}; permittivity = 1, permeability::Real =
         nothing
     return SpectralProblem(p, 6; symbol, nonlinear!, params)
 end
-
-"`maxwell_energy(p, U; permittivity = 1, permeability = 1)`: `½∫(|D|²/ε + |B|²/μ)` of the six grid fields `U = (D..., B...)`."
-maxwell_energy(p::TorusPlan, U::NTuple{6,Any}; permittivity = 1, permeability = 1) =
-    integrate(p, (abs2.(U[1]) .+ abs2.(U[2]) .+ abs2.(U[3])) ./ permittivity .+
-                 (abs2.(U[4]) .+ abs2.(U[5]) .+ abs2.(U[6])) ./ permeability) / 2
-
-include("vector_sphere.jl")
-include("vector_surface.jl")
-include("vector_ball.jl")

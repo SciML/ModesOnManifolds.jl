@@ -225,8 +225,7 @@ function plan(
         threaded::Bool = Threads.nthreads() > 1 && d.N >= 24,
     ) where {ArrayType <: AbstractArray, T <: AbstractFloat}
     (; N, K, nr, nθ, nφ, major_radius, radius, k_r, k_φ, heat_capacity) = d
-    flush = sqrt(floatmin(T))
-    backend(x) = ArrayType(T.(ifelse.(abs.(x) .< flush, 0.0, x)))
+    backend(x) = _table(ArrayType, T, x)
     Bi, ε = _ring_biot(d), radius / major_radius
     disc = _ring_disc(d)
     ρ, wρ = _cylinder_disc_rule(nr)
@@ -391,9 +390,6 @@ function _ring_radial!(part, table)
     end
 end
 
-_ring_check(p, u, a) = (size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"));
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))")))
-
 # Coefficients of both parts from their `modal` buffers.
 function _ring_unpack!(a, p)
     for part in p.parts
@@ -404,7 +400,7 @@ function _ring_unpack!(a, p)
 end
 
 function analyze!(a, p::SolidTorusPlan, u)
-    _ring_check(p, u, a)
+    _check_sizes(p, u, a)
     p.grid .= u
     mul!(p.fourier, p.rfft, p.grid)
     spectrum = PermutedDimsArray(view(p.fourier, :, :, 1:(p.domain.K + 1)), (1, 3, 2))
@@ -442,13 +438,12 @@ function _ring_synthesize!(u, p, a, table, wave = :wave)
 end
 
 function synthesize!(u, p::SolidTorusPlan, a)
-    _ring_check(p, u, a)
+    _check_sizes(p, u, a)
     return _ring_synthesize!(u, p, a, :values)
 end
 
 "`analyze(p::SolidTorusPlan, u)`: L² projection of `u` onto the modes, which vanish on the wall if `h_side = Inf`."
-analyze(p::SolidTorusPlan{T}, u) where {T} = analyze!(similar(u, Complex{T}, coeffsize(p)), p, u)
-synthesize(p::SolidTorusPlan{T}, a) where {T} = synthesize!(similar(a, T, gridsize(p)), p, a)
+analyze(p::SolidTorusPlan, u)
 
 "`gradient(p::SolidTorusPlan, a)`: grid components `(∂r, ∂θ/r, ∂φ/R)`, `R` the distance from the ring's axis. `(e_r, e_θ, e_φ)` is left-handed."
 function gradient(p::SolidTorusPlan{T}, a) where {T}
@@ -510,6 +505,7 @@ wall_source(p::SolidTorusPlan; walls...) = synthesize(p, wall_load(p; walls...))
 
 "`wall_lift(p::SolidTorusPlan; side)`: grid values of the part of `T` that carries fixed wall temperatures, `T = synthesize(p, a) + wall_lift(p; side)`. Zero for finite `h_side`."
 function wall_lift(p::SolidTorusPlan; side = nothing, flux = nothing)
+    isinf(p.domain.h_side) && flux !== nothing && throw(ArgumentError("a wall with fixed temperature takes no flux"))
     u = fill!(similar(p.grid), 0)
     isinf(p.domain.h_side) && side !== nothing || return u
     G = _ring_data(p, side) * p.toroidal_adjoint
@@ -541,7 +537,7 @@ function solve_poisson(p::SolidTorusPlan{T}, f; shift = 0, walls...) where {T}
         abs(excess) > sqrt(eps(T)) * sqrt(sum(abs2, a)) &&
             @warn "solve_poisson: source and wall flux do not balance; the mean is ignored" mean = excess / sqrt(2π^2 * d.radius^2 * d.major_radius)
     end
-    a .= ifelse.(λ .== T(shift), zero(eltype(a)), a ./ (λ .- T(shift)))
+    _divide_shifted!(a, λ, shift)
     u = synthesize(p, a)
     isinf(d.h_side) && !isempty(walls) && (u .+= wall_lift(p; walls...))
     return u
@@ -554,19 +550,8 @@ end
 are as in `wall_load` or functions of time, and `source!(q, T, ctx, params, t)` writes the heat
 source per volume. For `h_side = Inf` add `wall_lift` to the fields that `solve` returns.
 """
-function solid_torus_problem(p::SolidTorusPlan{T}; source! = nothing, side = nothing, flux = nothing, params = nothing) where {T}
-    at(g, t) = g isa Function ? g(t) : g
-    walls(t) = (; side = at(side, t), flux = at(flux, t))
-    driven = !(side === flux === nothing)
-    lifted = side !== nothing && isinf(p.domain.h_side)
-    c = T(p.domain.heat_capacity)
-    function nonlinear!(dU, U, ctx, params, t)
-        if source! !== nothing
-            source!(dU[1], lifted ? U[1] .+ wall_lift(p; walls(t)...) : U[1], ctx, params, t)
-            dU[1] ./= c
-        end
-        driven && (dU[1] .+= wall_source(p; walls(t)...))
-        return nothing
-    end
-    return SpectralProblem(p, 1; symbol = (λ, ds, _) -> (λ,), nonlinear! = driven || source! !== nothing ? nonlinear! : nothing, params)
+function solid_torus_problem(p::SolidTorusPlan; source! = nothing, side = nothing, flux = nothing, params = nothing)
+    walls(t) = (; side = _wall_data(side, t), flux = _wall_data(flux, t))
+    return _conduction_problem(p, walls, source!, params;
+        driven = !(side === flux === nothing), lifted = side !== nothing && isinf(p.domain.h_side))
 end

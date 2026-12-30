@@ -520,8 +520,7 @@ function _legendre_analysis!(a, p::SpherePlan{:kernel})
 end
 
 function analyze!(a, p::SpherePlan, u)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     return _analyze!(a, p, u)
 end
 
@@ -532,8 +531,7 @@ function _analyze!(a, p, u)
 end
 
 function synthesize!(u, p::SpherePlan, a)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     return _synthesize!(u, p, a)
 end
 
@@ -542,11 +540,6 @@ function _synthesize!(u, p, a)
     _fourier_backward!(u, p)
     return u
 end
-
-analyze(p::SpherePlan{K, T}, u) where {K, T} =
-    analyze!(similar(u, Complex{T}, coeffsize(p)), p, u)
-synthesize(p::SpherePlan{K, T}, a) where {K, T} =
-    synthesize!(similar(a, T, gridsize(p)), p, a)
 
 # ∂θ uses sin θ ∂θ P̄_l = l ε_{l+1} P̄_{l+1} - (l+1) ε_l P̄_{l-1}, so it needs one
 # extra degree and the same table as the values.

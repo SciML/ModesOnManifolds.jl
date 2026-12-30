@@ -26,9 +26,7 @@ Gauss curvature of the surface, as the area ratio of its normal map: `K ρ = n �
 function gauss_curvature(S::ParametricSurface)
     n = S.normal
     d = map(c -> gradient(S.plan, analyze(S.plan, c)), n)
-    n1, n2 = map(first, d), map(last, d)
-    return (n[1] .* (n1[2] .* n2[3] .- n1[3] .* n2[2]) .+ n[2] .* (n1[3] .* n2[1] .- n1[1] .* n2[3]) .+
-            n[3] .* (n1[1] .* n2[2] .- n1[2] .* n2[1])) ./ S.area_factor
+    return _dot3(n, _cross(map(first, d), map(last, d))) ./ S.area_factor
 end
 
 """
@@ -51,14 +49,8 @@ function _surface_stream!(ψ, S, w, inverse; rtol, maxiter)
         ψ .= inverse .* w
         return 0
     end
-    p = S.plan
-    λ = laplacian_eigenvalues(p)
-    resolved = _resolved(p)
-    restricted(x) = ifelse.(resolved, _stiffness(S, x), zero(eltype(x)))
-    return _pcg!(ψ, restricted, ifelse.(resolved, .-w, zero(eltype(w))), .-_flux_scale(S) .* λ, _mode_weights(p); rtol, maxiter)
+    return _solve_stiffness!(ψ, S, .-w; rtol, maxiter)
 end
-
-_stream_tolerance(S) = sqrt(eps(typeof(S.defect)))^(3 // 2)
 
 """
     surface_flow(S, w; rtol, maxiter = 500) -> (; velocity, vorticity, stream)
@@ -66,7 +58,7 @@ _stream_tolerance(S) = sqrt(eps(typeof(S.defect)))^(3 // 2)
 Velocity (three Cartesian grid components), vorticity `ω = w/ρ` and stream function of the
 flow with vorticity density `w`, a grid array as in [`surface_vorticity_problem`](@ref).
 """
-function surface_flow(S::SphereSurface, w; rtol = _stream_tolerance(S), maxiter = 500)
+function surface_flow(S::SphereSurface, w; rtol = _solve_tolerance(S), maxiter = 500)
     p = S.plan
     ψ = _coefficients(p, 1)[1]
     _surface_stream!(ψ, S, analyze(p, w), _safe_inverse.(laplacian_eigenvalues(p)); rtol, maxiter)
@@ -145,7 +137,7 @@ params, t)` writes the vorticity source into `f[1]` given `U[1] = ω`.
 Products contain `1/ρ` and are not polynomials: plan with `oversample = 3 // 2` or more.
 """
 function surface_vorticity_problem(S::SphereSurface; viscosity::Real, coriolis = nothing, filter = nothing,
-        force! = nothing, params = nothing, c = reference_coefficient(S), rtol = _stream_tolerance(S), maxiter::Integer = 500)
+        force! = nothing, params = nothing, c = reference_coefficient(S), rtol = _solve_tolerance(S), maxiter::Integer = 500)
     p = S.plan
     T = eltype(S.area_factor)
     viscosity >= 0 || throw(ArgumentError("viscosity must be non-negative"))

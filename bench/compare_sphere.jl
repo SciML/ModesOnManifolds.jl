@@ -9,7 +9,6 @@
 
 using LinearAlgebra, SparseArrays, Printf, JSON3
 import ModesOnManifolds as HL
-using FFTW: FFTW # loads the Array FFT backend
 include(joinpath(@__DIR__, "meshes.jl"))
 include(joinpath(@__DIR__, "ferrite", "problems.jl"))
 import .FerriteRef as FR

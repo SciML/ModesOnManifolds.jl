@@ -2,10 +2,6 @@
 # `MappedBall` out, with a report on how well the smooth surface matches the mesh.
 # docs/CAD_PIPELINE.md has the method and its limits.
 
-include("meshio.jl")
-include("parameterize.jl")
-include("progressive.jl")
-
 export MeshEmbedding, mesh_embedding, surface_from_mesh
 
 """
@@ -250,5 +246,3 @@ function surface_from_mesh(mesh; L = nothing, oversample = 2, ArrayType = Array,
     p = plan(SphereDomain(something(L, embedding.report.recommended_degree); oversample), ArrayType, T)
     return (; surface = ParametricSurface(p, embedding(p)...), embedding.report, embedding)
 end
-
-include("solidmap.jl")

@@ -163,8 +163,7 @@ function _hyper_plan(d::HypersphereDomain{n}, ::Type{ArrayType}, ::Type{T}; thre
     ntasks = mode === :blas && threaded ? Threads.nthreads() : 1
     (; L, nθ, nφ) = d
 
-    flush = sqrt(floatmin(T))                       # keeps denormals out of the kernels
-    backend(x) = ArrayType(T.(ifelse.(abs.(x) .< flush, 0.0, x)))
+    backend(x) = _table(ArrayType, T, x)
     axis(x, j) = reshape(x, ntuple(i -> i == j ? length(x) : 1, n))
 
     rules = map(1:(n - 1)) do j
@@ -426,20 +425,15 @@ function _hyper_join!(a, p::HyperspherePlan)
 end
 
 function analyze!(a, p::HyperspherePlan, u)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     _hyper_analyze!(p, u)
     return _hyper_join!(a, p)
 end
 
 function synthesize!(u, p::HyperspherePlan, a)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     return _hyper_synthesize!(u, _hyper_split!(p, a))
 end
-
-analyze(p::HyperspherePlan{Mode, T}, u) where {Mode, T} = analyze!(similar(u, Complex{T}, coeffsize(p)), p, u)
-synthesize(p::HyperspherePlan{Mode, T}, a) where {Mode, T} = synthesize!(similar(a, T, gridsize(p)), p, a)
 
 "`gradient(p::HyperspherePlan, a)`: grid components in the orthonormal frame `(e_θ1, ..., e_θ{n-1}, e_φ)`."
 function gradient(p::HyperspherePlan{Mode, T, n}, a) where {Mode, T, n}
@@ -517,5 +511,3 @@ function _hyper_contract(P, i, c)
     end
     return vec(out)
 end
-
-include("hyperball.jl")

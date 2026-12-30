@@ -3,8 +3,6 @@
 # Run: julia --project=bench -t 4 examples/ball_examples.jl
 
 using ModesOnManifolds, CairoMakie, Printf
-using FFTW  # CPU transforms; not a dependency of ModesOnManifolds
-
 
 symbol_heat(λ, ds, κ) = (κ .* λ,)
 bistable!(dU, U, ctx, params, t) = (dU[1] .= U[1] .- U[1] .^ 3)

@@ -35,7 +35,7 @@
 # is the same code: the ends are faces without nodes, and their loads and lifts are zero.
 
 using FastGaussQuadrature: gausslobatto, gaussradau
-using LinearAlgebra: Diagonal, Symmetric, diag, eigen, I
+using LinearAlgebra: Diagonal, Symmetric, diag, eigen, I, mul!
 
 export CylinderDomain, cylinder_problem, cylinder_imex, wall_load, wall_lift
 export modal_system, pack_state, unpack_state, face_nodes, wall_operator, source_operator, source_load
@@ -100,26 +100,7 @@ function CylinderDomain(
 end
 
 # Values and derivatives at ρ in [0, 1], one column per function: ρ^m, then the bubbles.
-function _cylinder_disc_functions(m, N, ρ)
-    n = (N - m) ÷ 2
-    s(j) = 2j + 1 + m
-    a = [(1 + (m^2 - 1) / (s(j) * (s(j) + 2))) / 2 for j in 0:(n - 1)]
-    b = [j == 0 ? 0.0 : sqrt(j * (j + 1) * (j + m) * (j + 1 + m) / ((s(j) - 1) * (s(j) + 1))) / s(j) for j in 0:n]
-    P, dP = zeros(length(ρ), n + 1), zeros(length(ρ), n + 1)
-    P[:, 1] .= ρ .^ m
-    m > 0 && (dP[:, 1] .= m .* ρ .^ (m - 1))
-    c = sqrt(2.0 * (m + 1) * (m + 2))
-    q, dq = c .* P[:, 1], c .* dP[:, 1]
-    previous, dprevious = zero(q), zero(q)
-    for j in 1:n
-        @. P[:, j + 1] = (1 - ρ^2) * q
-        @. dP[:, j + 1] = (1 - ρ^2) * dq - 2ρ * q
-        next = @. ((ρ^2 - a[j]) * q - b[j] * previous) / b[j + 1]
-        dnext = @. ((ρ^2 - a[j]) * dq + 2ρ * q - b[j] * dprevious) / b[j + 1]
-        previous, dprevious, q, dq = q, dq, next, dnext
-    end
-    return P, dP
-end
+_cylinder_disc_functions(m, N, ρ) = _radial_polynomials(2, m, N, ρ)
 
 _cylinder_disc_stiffness(m, N) = Matrix(Diagonal(Float64[m; [4 * (n + 1) * (n + m + 1) for n in 0:((N - m) ÷ 2 - 1)]]))
 
@@ -312,11 +293,11 @@ function cartesian_nodes(p::CylinderPlan)
 end
 
 """
-    plan(d::CylinderDomain, ArrayType = Array, T = Float64)
+    plan(d::CylinderDomain, ArrayType = Array, T = Float64; fft = FFTL)
 
 Coefficients have size `(n, j, M+1)`: radial mode, axial mode, angular order. Disc and
 slab modes are each in order of increasing decay rate. A plan owns scratch buffers and
-must not be used from two tasks at once.
+must not be used from two tasks at once. `fft` is the FFT module, as for `SphereDomain`.
 """
 function plan(
         d::CylinderDomain, ::Type{ArrayType} = Array, ::Type{T} = Float64; fft = FFTL,
@@ -343,8 +324,7 @@ function plan(
     Z, dZ = P * slab.X ./ sqrt(height), dP * slab.X ./ (height * sqrt(height))
     end_load(i) = reshape(slab.load[:, i], 1, :) .* (k_z / (heat_capacity * height * sqrt(height)))
 
-    flush = sqrt(floatmin(T))
-    backend(x) = ArrayType(T.(ifelse.(abs.(x) .< flush, 0.0, x)))
+    backend(x) = _table(ArrayType, T, x)
     θ = _cylinder_angles(d)
     angular = [cos.(θ .* (0:M)') -sin.(θ .* (0:M)')] .* (sqrt(2π) / nθ)
     grid = ArrayType(zeros(T, nr, nz, nθ))
@@ -367,8 +347,7 @@ _cylinder_fft_plans(grid, fourier; fft = FFTL) = real_plans(fft, grid, fourier, 
 _cylinder_halves(x, n) = (view(x, :, 1:n), view(x, :, (n + 1):(2n)))
 
 function analyze!(a, p::CylinderPlan{T}, u) where {T}
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     _, nz, nθ = gridsize(p)
     _, nj, orders = coeffsize(p)
     p.grid .= u
@@ -407,14 +386,12 @@ function _cylinder_synthesize!(u, p::CylinderPlan{T}, a, radial, axial) where {T
 end
 
 function synthesize!(u, p::CylinderPlan, a)
-    size(u) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    size(a) == coeffsize(p) || throw(DimensionMismatch("coefficients must have size $(coeffsize(p))"))
+    _check_sizes(p, u, a)
     return _cylinder_synthesize!(u, p, a, p.radial, p.axial)
 end
 
 "`analyze(p::CylinderPlan, u)`: L² projection of `u` onto the modes, which vanish on faces with `h = Inf`."
-analyze(p::CylinderPlan{T}, u) where {T} = analyze!(similar(u, Complex{T}, coeffsize(p)), p, u)
-synthesize(p::CylinderPlan{T}, a) where {T} = synthesize!(similar(a, T, gridsize(p)), p, a)
+analyze(p::CylinderPlan, u)
 
 "`gradient(p::CylinderPlan, a)`: grid components `(∂r, ∂θ/r, ∂z)`, in the order `(e_r, e_θ, e_z)`."
 function gradient(p::CylinderPlan{T}, a) where {T}
@@ -453,7 +430,7 @@ function _cylinder_data(p, g::AbstractMatrix, dims)
     size(g) == dims || throw(DimensionMismatch("wall data must have size $dims"))
     return g
 end
-_cylinder_at(g, t) = g isa Function ? g(t) : g
+_wall_data(g, t) = g isa Function ? g(t) : g
 
 """
     wall_load(p::CylinderPlan; side = nothing, base = nothing, top = nothing)
@@ -497,6 +474,7 @@ synthesize(p, a) + wall_lift(p; ...)`. Zero for finite `h`. Computed on the host
 function wall_lift(p::CylinderPlan{T}; side = nothing, base = nothing, top = nothing) where {T}
     (; M, N, radius, height) = p.domain
     nr, nz, nθ = gridsize(p)
+    p.domain.periodic && !(base === top === nothing) && throw(ArgumentError("a periodic axis has no base and no top"))
     fixed = _cylinder_fixed(p.domain)
     u = zeros(nr * nz, nθ)
     ρ, ζ, θ = vec(Array(p.r)) ./ radius, vec(Array(p.z)) ./ height, vec(Array(p.θ))
@@ -535,11 +513,9 @@ function solve_poisson(p::CylinderPlan{T}, f; shift = 0, walls...) where {T}
     a = analyze(p, f)
     isempty(walls) || (a .-= wall_load(p; walls...))
     if d.h_side == d.h_base == d.h_top == 0 && shift == 0
-        mean = integrate(p, f) / T(π * d.radius^2 * d.height)
-        abs(mean) > sqrt(eps(T)) * maximum(abs, f) &&
-            @warn "solve_poisson: right-hand side has non-zero mean, which is ignored" mean
+        _warn_mean("solve_poisson: right-hand side", integrate(p, f) / T(π * d.radius^2 * d.height), f)
     end
-    a .= ifelse.(λ .== T(shift), zero(eltype(a)), a ./ (λ .- T(shift)))
+    _divide_shifted!(a, λ, shift)
     u = synthesize(p, a)
     any(_cylinder_fixed(d)) && !isempty(walls) && (u .+= wall_lift(p; walls...))
     return u
@@ -555,11 +531,16 @@ params, t)` writes the heat source per volume, given the temperature on the grid
 The state is the L² projection of `T` onto the modes. On faces with `h = Inf` those
 vanish: add `wall_lift` at the final time to the fields that `solve` returns.
 """
-function cylinder_problem(p::CylinderPlan{T}; source! = nothing, side = nothing, base = nothing, top = nothing, params = nothing) where {T}
-    walls(t) = (; side = _cylinder_at(side, t), base = _cylinder_at(base, t), top = _cylinder_at(top, t))
+function cylinder_problem(p::CylinderPlan; source! = nothing, side = nothing, base = nothing, top = nothing, params = nothing)
+    walls(t) = (; side = _wall_data(side, t), base = _wall_data(base, t), top = _wall_data(top, t))
     driven = !(side === base === top === nothing)
-    lifted = driven && any(_cylinder_fixed(p.domain))
-    c = T(p.domain.heat_capacity)
+    return _conduction_problem(p, walls, source!, params; driven, lifted = driven && any(_cylinder_fixed(p.domain)))
+end
+
+# Shared with the solid torus. `walls(t)` are the keyword arguments of `wall_load` at time t,
+# `lifted` says that the temperature is the sum of the modes and `wall_lift`.
+function _conduction_problem(p, walls, source!, params; driven, lifted)
+    c = eltype(p.eigenvalues)(p.domain.heat_capacity)
     function nonlinear!(dU, U, ctx, params, t)
         if source! !== nothing
             source!(dU[1], lifted ? U[1] .+ wall_lift(p; walls(t)...) : U[1], ctx, params, t)
@@ -570,14 +551,6 @@ function cylinder_problem(p::CylinderPlan{T}; source! = nothing, side = nothing,
     end
     return SpectralProblem(p, 1; symbol = (λ, ds, _) -> (λ,), nonlinear! = driven || source! !== nothing ? nonlinear! : nothing, params)
 end
-
-# Implicit weights of a_{n+1}, a_n, ... and extrapolation weights of N_n, N_{n-1}, ...
-const _CYLINDER_BDF = (
-    ((1, -1), (1,)),
-    ((3 / 2, -2, 1 / 2), (2, -1)),
-    ((11 / 6, -3, 3 / 2, -1 / 3), (3, -3, 1)),
-    ((25 / 12, -4, 3, -4 / 3, 1 / 4), (4, -6, 4, -1)),
-)
 
 """
     cylinder_imex(p, T0, tspan; dt, order = 4, source! = nothing, side, base, top, params = nothing)
@@ -592,9 +565,9 @@ function cylinder_imex(
     ) where {T}
     1 <= order <= 4 || throw(ArgumentError("order must be 1, 2, 3 or 4"))
     t0, tf = float.(tspan)
-    steps = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
+    steps = _step_count(t0, tf, dt)
     h = (tf - t0) / steps
-    walls(t) = (; side = _cylinder_at(side, t), base = _cylinder_at(base, t), top = _cylinder_at(top, t))
+    walls(t) = (; side = _wall_data(side, t), base = _wall_data(base, t), top = _wall_data(top, t))
     lifted = any(_cylinder_fixed(p.domain))
     temperature(a, t) = lifted ? synthesize(p, a) .+ wall_lift(p; walls(t)...) : synthesize(p, a)
     function source(a, t)
@@ -605,7 +578,7 @@ function cylinder_imex(
     end
     combine(weights, xs) = sum(T(w) .* x for (w, x) in zip(weights, xs))
 
-    α, γ = _CYLINDER_BDF[order]
+    α, γ = _SBDF[order]
     starter = order == 1 ? nothing : ETDStepper(cylinder_problem(p; source!, side, base, top, params), h)
     history = [analyze(p, T0)]                 # newest first
     sources = [source(history[1], t0)]

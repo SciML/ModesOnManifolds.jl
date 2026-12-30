@@ -24,8 +24,8 @@ end
 # Distortion energy and its derivative with respect to E_r, E_θ, E_φ.
 function _distortion((Er, Eθ, Eφ), weights, ε)
     C = (_cross(Eθ, Eφ), _cross(Eφ, Er), _cross(Er, Eθ))
-    D = _dot(Er, C[1])
-    square = _dot(Er, Er) .+ _dot(Eθ, Eθ) .+ _dot(Eφ, Eφ)
+    D = _dot3(Er, C[1])
+    square = _dot3(Er, Er) .+ _dot3(Eθ, Eθ) .+ _dot3(Eφ, Eφ)
     root = sqrt.(ε^2 .+ D .^ 2)
     # The second form does not cancel where D << -ε.
     χ = ifelse.(D .> 0, (D .+ root) ./ 2, (ε^2 / 2) ./ (root .- D))

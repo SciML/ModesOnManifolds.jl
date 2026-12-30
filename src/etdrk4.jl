@@ -96,6 +96,11 @@ function etdrk4_weights(h, full, half)
     (E, E2, h / 2 * ψ1, h * (φ1 - 3φ2 + 4φ3), 2h * (φ2 - 2φ3), h * (4φ3 - φ2))
 end
 
+"""
+    SpectralETD1()
+
+First-order exponential Euler scheme: one evaluation of the nonlinear part per step.
+"""
 struct SpectralETD1 <: SciMLBase.AbstractODEAlgorithm end
 
 """
@@ -233,23 +238,23 @@ function nonlinear_term!(out, s::ETDStepper, v, t)
     return out
 end
 
-function SciMLBase.step!(s::ETDStepper{SpectralETD1}, u, t)
-    E = s.coefficients[1]
-    next = s.stages[1]
-    setmul!(next, E, u)
-    if s.problem.nonlinear! !== nothing
-        Nu = nonlinear_term!(s.stages[2], s, u, t)
-        addmul!(next, s.coefficients[2], Nu)
+function SciMLBase.step!(s::ETDStepper, u, t)
+    if s.problem.nonlinear! === nothing
+        u .= setmul!(s.stages[1], s.coefficients[1], u)
+    else
+        _nonlinear_step!(s, u, t)
     end
+    return u
+end
+
+function _nonlinear_step!(s::ETDStepper{SpectralETD1}, u, t)
+    next = setmul!(s.stages[1], s.coefficients[1], u)
+    addmul!(next, s.coefficients[2], nonlinear_term!(s.stages[2], s, u, t))
     u .= next
 end
 
-function SciMLBase.step!(s::ETDStepper{SpectralETDRK4}, u, t)
+function _nonlinear_step!(s::ETDStepper{SpectralETDRK4}, u, t)
     E, E2, Q, f1, g2, f3 = s.coefficients
-    if s.problem.nonlinear! === nothing
-        u .= setmul!(s.stages[1], E, u)
-        return u
-    end
     stage, E2u, a, Nu, Na, Nb, Nc = s.stages
     h = s.h
     nonlinear_term!(Nu, s, u, t)
@@ -276,12 +281,8 @@ end
 #   a = E2 u + h/2 ψ1 Nu,   b = a + h ψ2 (Na - Nu),
 #   c = E u + h φ1 Nu + 2h φ2 (Nb - Nu) = E u + f1 Nu + 2 g2 Nb + f3 (2Nb - Nu),
 # the last because h φ1 = f1 + 2 g2 + f3 and h φ2 = g2 + f3.
-function SciMLBase.step!(s::ETDStepper{SpectralETDRK4K}, u, t)
+function _nonlinear_step!(s::ETDStepper{SpectralETDRK4K}, u, t)
     E, E2, Q, f1, g2, f3, Q2 = s.coefficients
-    if s.problem.nonlinear! === nothing
-        u .= setmul!(s.stages[1], E, u)
-        return u
-    end
     stage, next, work, Nu, Na, Nb, Nc = s.stages
     h = s.h
     nonlinear_term!(Nu, s, u, t)
@@ -305,6 +306,9 @@ function SciMLBase.step!(s::ETDStepper{SpectralETDRK4K}, u, t)
     u .= next
 end
 
+# Steps of length at most `dt`, up to round-off, from t0 to tf.
+_step_count(t0, tf, dt) = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
+
 """
     solve(problem::SpectralProblem, U0::Tuple, tspan; dt, alg = SpectralETDRK4(), saveat = nothing)
 
@@ -325,7 +329,7 @@ function SciMLBase.solve(prob::SpectralProblem, U0::Tuple, tspan; dt, alg = Spec
     saved = [to_grid(prob.plan, u)]
     stepper = nothing
     for (a, b) in zip(times, times[2:end])
-        n = max(1, ceil(Int, (b - a) / dt - 1e-8))
+        n = _step_count(a, b, dt)
         h = (b - a) / n
         if stepper === nothing || !isapprox(h, stepper.h; rtol = 100eps(typeof(stepper.h)))
             stepper = ETDStepper(prob, h; alg)
@@ -370,8 +374,7 @@ with a warning if it is not negligible.
 function solve_poisson(p::AbstractSpectralPlan, f)
     λ = laplacian_eigenvalues(p)
     mean = integrate(p, f) / integrate(p, fill!(similar(f), 1))
-    abs(mean) > sqrt(eps(eltype(λ))) * maximum(abs, f) &&
-        @warn "solve_poisson: right-hand side has non-zero mean, which is ignored" mean
+    _warn_mean("solve_poisson: right-hand side", mean, f)
     a = analyze(p, f)
     a .= ifelse.(λ .== 0, zero(eltype(a)), a ./ λ)
     return synthesize(p, a)

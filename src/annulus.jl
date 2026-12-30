@@ -497,7 +497,7 @@ function solve_poisson(p::AnnulusPlan{T}, f; inner = 0, outer = 0, shift = 0) wh
         abs(excess) > sqrt(eps(T)) * (integrate(p, abs.(f)) + sum(abs, data) * d.r2) &&
             @warn "solve_poisson: right-hand side has non-zero mean, which is ignored" excess
     end
-    a .= ifelse.(λ .== T(shift), zero(eltype(a)), a ./ (λ .- T(shift)))
+    _divide_shifted!(a, λ, shift)
     u = synthesize(p, a)
     isinf(d.h_inner) || isinf(d.h_outer) || return u
     return u .+ _annulus_angular(p, _annulus_radial_apply(p.wall_lift, g))

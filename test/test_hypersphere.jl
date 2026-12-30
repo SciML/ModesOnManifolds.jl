@@ -10,21 +10,12 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module HypersphereTests
 
 using Test, ModesOnManifolds, JLArrays, LinearAlgebra, Printf, Random
-
-const USE_CUDA = "--cuda" in ARGS
-USE_CUDA && @eval using CUDA
-USE_CUDA && CUDA.allowscalar(false)
-const DeviceArray = USE_CUDA ? CUDA.CuArray : JLArray
-
-host(x) = Array(x)
-maxabs(x) = maximum(abs, host(x))
-maxdiff(x, y) = maximum(abs, host(x) .- host(y))
-final(prob, U0, T; kw...) = solve(prob, U0, (0.0, T); kw...).u[end]
-orders(errors) = log2.(errors[1:(end - 1)] ./ errors[2:end])
+using ..TestUtils: TestUtils, DeviceArray, final, host, maxabs, maxdiff, orders
 
 sphere(n, L; ArrayType = Array, T = Float64, kernels = :auto, kw...) = plan(HypersphereDomain(n, L; kw...), ArrayType, T; kernels)
 ball(d, L, boundary = :dirichlet; ArrayType = Array, T = Float64, kernels = :auto, kw...) =
@@ -322,21 +313,7 @@ dbessel_profile(d, l, z) = -big(z) / (2l + d) * bessel_profile(d, l + 1, z)    #
 wall_function(d, l, α) = isinf(α) ? z -> bessel_profile(d, l, z) :
     z -> (l + α) * bessel_profile(d, l, z) + z * dbessel_profile(d, l, z)
 
-function roots(f, count)
-    found, z, step = BigFloat[], big"0.2", big"0.1"
-    while length(found) < count
-        lo, hi = z, z + step
-        if sign(f(lo)) != sign(f(hi))
-            for _ in 1:90
-                mid = (lo + hi) / 2
-                sign(f(mid)) == sign(f(lo)) ? (lo = mid) : (hi = mid)
-            end
-            push!(found, lo)
-        end
-        z += step
-    end
-    return found
-end
+roots(f, count) = TestUtils.roots(f, count; start = big"0.2", step = big"0.1")
 
 @testset "Bessel reference itself" begin
     @test Float64(roots(wall_function(3, 0, Inf), 1)[1]) ≈ π

@@ -113,6 +113,7 @@ function multiplier(p, domain, m::Monomial)
     λ = laplacian_eigenvalues(p)
     out = copyto!(similar(λ, Complex{eltype(λ)}), complex.(λ) .^ m[1])
     symbols = values(derivative_symbols(p))
+    length(m) == 1 + length(symbols) || throw(DimensionMismatch("monomial $m for $(length(symbols)) derivatives"))
     model = model_of(domain)
     for (j, s) in enumerate(symbols)
         n = m[j+1]
@@ -154,7 +155,7 @@ function build_pointwise(c::Compiler, p, domain, outputs, coordinate_arrays)
 
     for (prim, symbol) in c.primitives
         (; kind, monomial, component, source) = prim
-        value = if kind === :multiplier && monomial == IDENTITY && source isa Int
+        value = if kind === :multiplier && isidentity(monomial) && source isa Int
             FieldValue(source)
         elseif kind === :multiplier
             dest = grid()

@@ -2,13 +2,13 @@ using Test, ModesOnManifolds, JLArrays, FFTW, LinearAlgebra
 JLArrays.allowscalar(false)
 
 include("jlarray_fft_shim.jl")
+include("testutils.jl")
 
 module ConformalTests
 
 using Test, ModesOnManifolds, JLArrays
+using ..TestUtils: final, maxdiff
 
-maxdiff(x, y) = maximum(abs, x .- y)
-final(prob, U0, T; kw...) = solve(prob, U0, (0.0, T); kw...).u[end]
 sphere(L, ArrayType = Array; oversample = 2) = plan(SphereDomain(L; oversample), ArrayType)
 
 # Spherical harmonics of the embedding coordinates, so they are exact

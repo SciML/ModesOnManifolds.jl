@@ -4,7 +4,6 @@
 #   julia --project=bench -t 8 examples/surface_examples.jl figures   # docs/figures/*.png
 
 using ModesOnManifolds, LinearAlgebra, Printf
-using FFTW  # CPU transforms; not a dependency of ModesOnManifolds
 "figures" in ARGS && @eval using CairoMakie
 
 radius(θ, φ) = begin

@@ -6,7 +6,7 @@ include("jlarray_fft_shim.jl")
 module TestCad
 
 using Test, ModesOnManifolds, LinearAlgebra, Printf, JLArrays
-include(joinpath(@__DIR__, "..", "bench", "cad", "shapes.jl"))
+include("shapes.jl")
 
 @testset "file formats and repair" begin
     mktempdir() do dir

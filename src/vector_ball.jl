@@ -213,6 +213,7 @@ function maxwell_problem(p::CavityPlan; permittivity::Real = 1, permeability::Re
     return SpectralProblem(p, 6; symbol, nonlinear!, params)
 end
 
-maxwell_energy(p::CavityPlan, U::NTuple{6,Any}; permittivity = 1, permeability = 1) =
+"`maxwell_energy(p, U; permittivity = 1, permeability = 1)`: `½∫(|D|²/ε + |B|²/μ)` of the six grid fields `U = (D..., B...)`."
+maxwell_energy(p::Union{TorusPlan, CavityPlan}, U::NTuple{6,Any}; permittivity = 1, permeability = 1) =
     integrate(p, (abs2.(U[1]) .+ abs2.(U[2]) .+ abs2.(U[3])) ./ permittivity .+
                  (abs2.(U[4]) .+ abs2.(U[5]) .+ abs2.(U[6])) ./ permeability) / 2
