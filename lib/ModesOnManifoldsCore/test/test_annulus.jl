@@ -264,7 +264,7 @@ end
 end
 
 @testset "hand-off example: one antiperiodic pole from the exported arrays" begin
-    # The example and the numbers of docs/MOTOR_AIRGAP.md.
+    # One pole of four between meshes with 40 and 60 nodes per pole, assembled by hand from `airgap_ports`.
     S, n_r, n_s, r1, r2 = 4, 40, 60, 0.024 + 0.001 / 3, 0.025 - 0.001 / 3
     θr, θs = (2π / S) .* (0:(n_r - 1)) ./ n_r, (2π / S) .* (0:(n_s - 1)) ./ n_s
     gap = AirGap(θr, θs, r1, r2; orders = 80, sectors = S, antiperiodic = true)

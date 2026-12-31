@@ -176,6 +176,8 @@ end
         @test all(weak .< 10 .* modal .+ 1e-12)
         @test weak[1] / weak[2] > 1e3 && weak[3] < 1e-11
         @test in_time(annulus, cos(4t) * w, term, (; M = 2, N = 14), SpectralETDRK4K(), (0.01, 0.0025)) > 1.8
+        # the default for such terms
+        @test in_time(annulus, cos(4t) * w, term, (; M = 2, N = 14), SpectralETDRK4(), (0.02, 0.005)) > 1.8
         # the varying part of k is 1/16 on the ball, small enough for SpectralBDF(4)
         @test in_time(ball, cos(4t) * (cos(2r^2) + r * cos(θ) * exp(-r^2)), term, (; L = 2, degree = 22), SpectralBDF(4), (0.01, 0.005)) > 3.7
     end
@@ -185,9 +187,11 @@ end
     U = u(t, r, θ)
     unstable(rhs, alg) = solve(discretize(wall_system([Dt(U) ~ rhs], [u(0, r, θ) ~ 1 + (r - 1) * (2 - r) * cos(θ); u(t, 1, θ) ~ 1; u(t, 2, θ) ~ 1], [r, θ], annulus, [U]; T = 1.0),
         SpectralDiscretization(annulus, t; M = 4, N = 20, oversample = 2)), alg; dt = 0.01)
-    sol = @test_logs (:warn, r"stepped explicitly.*Try a smaller dt\.$") match_mode = :any unstable(div((1 + 3U^2) * ∇(U)), SpectralETDRK4K())
+    sol = @test_logs (:warn, r"stepped explicitly.*Try a smaller dt\.$") match_mode = :any unstable(div((1 + 3U^2) * ∇(U)), SpectralETDRK4())
     @test sol.retcode == ReturnCode.Unstable
-    @test_logs (:warn, r"or `SpectralETDRK4K\(\)`") match_mode = :any unstable(div((1 + 3U^2) * ∇(U)), SpectralBDF())
+    for alg in (SpectralBDF(), SpectralETDRK4K())
+        @test_logs (:warn, r"or `SpectralETDRK4\(\)`") match_mode = :any unstable(div((1 + 3U^2) * ∇(U)), alg)
+    end
 
     # SpectralBDF can go wrong with finite values, so it warns beforehand
     problem(rhs) = discretize(wall_system([Dt(U) ~ rhs], [u(0, r, θ) ~ 1; insulated(annulus)], [r, θ], annulus, [U]; T = 0.02),
@@ -198,6 +202,16 @@ end
     @test_logs solve(varying, SpectralBDF(); dt = 0.01, warn_explicit = false)
     @test_logs solve(varying, SpectralETDRK4K(); dt = 0.01)
     @test_logs solve(problem(Δ(U) + r * Dr(U) + U^2), SpectralBDF(); dt = 0.01)
+
+    # strong variation: the default is stable, Krogstad's scheme is not
+    for a in (0.7, 0.9)
+        prob = discretize(wall_system([Dt(U) ~ div((1 + a * cos(θ)) * ∇(U))], [u(0, r, θ) ~ 1 + (r - 1) * (2 - r) * cos(θ); u(t, 1, θ) ~ 1; u(t, 2, θ) ~ 1],
+            [r, θ], annulus, [U]; T = 10.0), SpectralDiscretization(annulus, t; M = 24, N = 24))
+        @test ModesOnManifolds.implicit_fraction(prob) ≈ 1 / (1 + a) rtol = 1e-2
+        sol = @test_logs solve(prob; dt = 0.05, save_everystep = false)
+        @test sol.alg isa SpectralETDRK4 && maxdiff(final(sol, U), 1) < 1e-6
+        @test_logs (:warn, r"Use `SpectralETDRK4\(\)`") init(prob, SpectralETDRK4K(); dt = 0.05)
+    end
 
     # another cause of a blow-up is not blamed on diffusion
     sol = @test_logs unstable(Δ(U) + 100U^3, SpectralETDRK4K())

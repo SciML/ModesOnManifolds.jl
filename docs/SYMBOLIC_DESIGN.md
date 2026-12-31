@@ -109,8 +109,10 @@ fixed value: the modes alone do not give them.
 
 ## Time stepping
 
-`solve(prob)` uses `SpectralETDRK4K` on walled domains, `SpectralETDRK4` elsewhere: with moving data the
-Cox–Matthews scheme loses an order or more. Weak terms are explicit, so `dt` is limited by them.
+`solve(prob)` uses `SpectralETDRK4K`: with moving wall data the Cox–Matthews scheme loses an order or more
+for reactions. If a term of second order is explicit it uses `SpectralETDRK4`, which is stable at large steps
+with an implicit part from 0.5 of the largest coefficient, against 0.596; `implicit_fraction` computes that
+share at the start where the coefficient depends on position only. Weak terms are explicit, so `dt` is limited by them.
 If such a solution becomes infinite, a warning names this cause. Measured orders are in `SYMBOLIC.md`.
 
 ## Tests
@@ -135,3 +137,10 @@ Every walled domain, with every wall kind it allows.
 ## Not in this version
 
 One set of modes for all unknowns. A periodic cylinder's `∂z` is explicit. No `Δ²`.
+
+A blow-up that is still finite at the end returns `Success`. A possible check is to repeat the last step as two
+half steps. On a one-dimensional torus the two results differed by 0.09 to 0.45 of the solution after visible
+blow-ups, and by at most 4e-6 for reaction fronts, exponential growth, `u²` near its blow-up, Burgers and a
+KdV-like equation. It misses an instability that is still small, and it is untested on walls and with
+`SpectralBDF`. The share of energy in the highest modes does not work: it was 0.0007 for a solution that had
+grown to 4e21, and 0.0014 for a correct Burgers shock.

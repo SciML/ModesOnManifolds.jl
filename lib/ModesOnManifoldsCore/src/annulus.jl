@@ -16,7 +16,7 @@
 # angle α turns the pair (cos mθ, sin mθ) of the rotor trace by mα, which touches only the
 # rotor-stator part of K. As Σφ_i = 1, constants give no flux and the total fluxes balance.
 # This is the air-gap element of Abdel-Razek et al. (1982) in the form of De Gersem & Weiland
-# (arXiv:2312.16984), with integrated instead of nodal matching. See docs/MOTOR_AIRGAP.md.
+# (arXiv:2312.16984), with integrated instead of nodal matching.
 #
 # 2. `AnnulusDomain`, a spectral domain with polynomials in r, for sources and diffusion. It
 # uses the one-dimensional tools of cylinder.jl.
@@ -424,6 +424,7 @@ struct AnnulusPlan{T, A3, A2, V} <: AbstractSpectralPlan
     modes::Vector{CylinderModes}
     wall_grid::A2         # (2, nθ) scratch
     wall_spectrum::A2     # (2, 2(M+1)) scratch
+    lift_spectrum::A2     # (nr, 2(M+1)) scratch
 end
 
 coordinates(::AnnulusDomain) = (r = :radial, θ = :periodic)
@@ -480,7 +481,7 @@ function plan(d::AnnulusDomain, ::Type{ArrayType} = Array, ::Type{T} = Float64) 
         d, move(values), move(adjoint), move(vcat(synthesis...)), move(analysis), move(wall_load), move(wall_lift),
         move(eigenvalues), move(reshape(r, :, 1)), move(reshape(θ, 1, :)), move(weight .* fill(2π / nθ, 1, nθ)), move(r),
         move(derivatives), move(permutedims(derivatives .* weight, (2, 1, 3))), move(trace), move(wall_dlift), move(extrapolation), modes,
-        move(zeros(2, nθ)), move(zeros(2, 2(M + 1))),
+        move(zeros(2, nθ)), move(zeros(2, 2(M + 1))), move(zeros(nr, 2(M + 1))),
     )
 end
 
@@ -536,17 +537,16 @@ function divergence(p::AnnulusPlan, (vr, vθ)::NTuple{2, AbstractArray}; noflux:
 end
 
 # Fourier coefficients of the data on both circles, real and imaginary parts, in `p.wall_spectrum`.
-function _annulus_wall_spectrum!(p, walls)
+# `fixed` leaves out faces with finite h.
+function _annulus_wall_spectrum!(p, walls; fixed = false)
     fill!(p.wall_grid, 0)
     _foreach_wall(walls) do face, g
         _check_face_data(p, face, g)
+        fixed && !_is_fixed(p, face) && return nothing
         view(p.wall_grid, _annulus_face(face):_annulus_face(face), :) .= g isa Number ? g : transpose(g)
+        return nothing
     end
     return mul!(p.wall_spectrum, p.wall_grid, p.analysis)
-end
-function _annulus_wall_coefficients(p, walls)
-    c, K = _annulus_wall_spectrum!(p, walls), p.domain.M + 1
-    return complex.(view(c, :, 1:K), view(c, :, (K + 1):(2K)))
 end
 function _add_wall_loads!(b, p::AnnulusPlan, walls)
     c, K, load = _annulus_wall_spectrum!(p, walls), p.domain.M + 1, p.wall_load
@@ -554,17 +554,38 @@ function _add_wall_loads!(b, p::AnnulusPlan, walls)
         view(load, :, 2, :) .* complex.(view(c, 2:2, 1:K), view(c, 2:2, (K + 1):(2K)))
     return b
 end
-_wall_lift!(w, p::AnnulusPlan, walls) = (w .= _annulus_angular(p, _annulus_radial_apply(p.wall_lift, _annulus_wall_coefficients(p, walls))))
+# Grid values of the lift from `p.wall_spectrum`, or of its derivative in θ.
+function _annulus_lift!(w, p, table; ∂θ = false)
+    c, s, K = p.wall_spectrum, p.lift_spectrum, p.domain.M + 1
+    re, im_ = 1:K, (K + 1):(2K)
+    for (out, in) in ((re, re), (im_, im_))
+        view(s, :, out) .= view(table, :, 1, :) .* view(c, 1:1, in) .+ view(table, :, 2, :) .* view(c, 2:2, in)
+    end
+    if ∂θ
+        # im * order times the coefficients, with `w` free for one half: nθ > M.
+        half = view(w, :, 1:K)
+        half .= view(s, :, re)
+        view(s, :, re) .= .-(0:(K - 1))' .* view(s, :, im_)
+        view(s, :, im_) .= (0:(K - 1))' .* half
+    end
+    return mul!(w, s, p.synthesis)
+end
+function _wall_lift!(w, p::AnnulusPlan, walls)
+    _annulus_wall_spectrum!(p, walls; fixed = true)
+    return _annulus_lift!(w, p, p.wall_lift)
+end
 function _wall_lift_gradient!((vr, vθ), p::AnnulusPlan, walls)
-    g = _annulus_wall_coefficients(p, walls)
-    vr .= _annulus_angular(p, _annulus_radial_apply(p.wall_dlift, g))
-    vθ .= _annulus_angular(p, derivative_symbols(p).∂θ .* _annulus_radial_apply(p.wall_lift, g)) ./ p.r
+    _annulus_wall_spectrum!(p, walls; fixed = true)
+    _annulus_lift!(vr, p, p.wall_dlift)
+    _annulus_lift!(vθ, p, p.wall_lift; ∂θ = true)
+    vθ ./= p.r
     return nothing
 end
 
 evaluate(p::AnnulusPlan, a, x::AbstractArray, y::AbstractArray) = (a = Array(a); _evaluate_annulus(p, m -> p.modes[m + 1].X * a[:, m + 1], x, y))
 function _evaluate_lift(p::AnnulusPlan, walls, (x, y))
-    data = Array(_annulus_wall_coefficients(p, walls))
+    c, K = Array(_annulus_wall_spectrum!(p, walls; fixed = true)), p.domain.M + 1
+    data = complex.(c[:, 1:K], c[:, (K + 1):(2K)])
     return _evaluate_annulus(p, m -> p.modes[m + 1].lift * data[:, m + 1], x, y)
 end
 # `columns(m)` are the coefficients of order m in the basis of `_cylinder_slab_functions`.

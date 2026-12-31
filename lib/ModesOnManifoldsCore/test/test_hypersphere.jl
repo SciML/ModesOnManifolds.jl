@@ -253,9 +253,9 @@ function forced_allen_cahn(p, ε, w, Δw)
     return SpectralProblem(p, 1; symbol = (λ, ds, _) -> (ε^2 .* λ,), nonlinear!)
 end
 
-function temporal_order(name, p, ε, w, Δw; T = 1.0, steps = (4, 8, 16, 32))
+function temporal_order(name, p, ε, w, Δw; T = 1.0, steps = (4, 8, 16, 32), kw...)
     prob = forced_allen_cahn(p, ε, w, Δw)
-    errors = [maxdiff(final(prob, (w,), T; dt = T / k)[1], cos(T) .* w) for k in steps]
+    errors = [maxdiff(final(prob, (w,), T; dt = T / k, kw...)[1], cos(T) .* w) for k in steps]
     @printf("%s: Allen–Cahn, exact u = cos(t) w(x), errors %s, orders %s\n", name,
         join((@sprintf("%.1e", e) for e in errors), " "), join((@sprintf("%.2f", o) for o in orders(errors)), " "))
     return orders(errors)
@@ -482,8 +482,8 @@ end
     d, x, ε = ndims(quadrature_weights(p)), cartesian_nodes(p), 0.3
     r = nodes(p)[d]
     r² = r .^ 2 .* one.(x[1])
-    steps = (16, 32, 64)
-    order(args...) = temporal_order("$name, " * args[1], p, ε, args[2:end]...; steps)
+    steps, alg = (16, 32, 64), SpectralETDRK4()      # the default scheme is in test_krogstad.jl
+    order(args...) = temporal_order("$name, " * args[1], p, ε, args[2:end]...; steps, alg)
 
     w = (1 .- r²) .* (0.6 .+ 0.4 .* r² .+ 0.5 .* x[1])
     Δw = -0.4d .- 1.6 * (d + 2) .* r² .- (d + 2) .* x[1]
@@ -502,7 +502,7 @@ end
     end
     linear_part(λ, ds, _) = (ε^2 .* λ,)
     lifted = SpectralProblem(p, 1; symbol = linear_part, nonlinear! = lifted!)
-    errors = [maxdiff(final(lifted, (w .- z,), 1.0; dt = 1 / k)[1] .+ cos(1.0) .* z, exact(1.0)) for k in steps]
+    errors = [maxdiff(final(lifted, (w .- z,), 1.0; dt = 1 / k, alg)[1] .+ cos(1.0) .* z, exact(1.0)) for k in steps]
     @test all(>(3.8), orders(errors))
 
     # A gradient term, c x·∇u = c r ∂u/∂r. Its wall value depends on the solution, so the
@@ -512,7 +512,7 @@ end
         dU[1] .= 0.5 .* r .* gradient(ctx.plan, ctx.a[1])[1] .- sin(t) .* w .- cos(t) .* (ε^2 .* Δw .+ 0.5 .* x∇w)
     end
     advected = SpectralProblem(p, 1; symbol = linear_part, nonlinear! = advection!)
-    gradient_errors = [maxdiff(final(advected, (w,), 1.0; dt = 1 / k)[1], exact(1.0)) for k in steps]
+    gradient_errors = [maxdiff(final(advected, (w,), 1.0; dt = 1 / k, alg)[1], exact(1.0)) for k in steps]
     @test all(o -> 2.3 < o < 2.7, orders(gradient_errors))
     @printf("%s: orders with the lift %s, with a gradient term %s\n", name, map(e -> join((@sprintf("%.2f", o) for o in orders(e)), " "), (errors, gradient_errors))...)
 end

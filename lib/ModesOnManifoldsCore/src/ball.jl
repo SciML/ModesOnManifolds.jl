@@ -75,6 +75,7 @@ struct BallPlan{Fast, T, S, A, C, G, V, W} <: AbstractBallPlan
 end
 
 coordinates(::BallDomain) = (θ = :polar, φ = :periodic, r = :radial)
+_wall_position(::BallDomain, _) = (3, 1)
 frame(::BallDomain) = (θ = (2, (θ, φ, r) -> r), φ = (3, (θ, φ, r) -> r * sin(θ)), r = (1, _unit_scale))
 _to_cartesian(::BallDomain, θ, φ, r) = (r .* sin.(θ) .* cos.(φ), r .* sin.(θ) .* sin.(φ), r .* cos.(θ) .* one.(φ))
 
@@ -452,7 +453,7 @@ and `B` (`linear`) are constant: a tuple of `nfields` diagonal entries or a matr
 The part `c A Δ_ball + B` is integrated exactly and `A (Δ - c Δ_ball) U` is explicit,
 with `reaction!` as for `SpectralProblem` and `ctx.solid = S` added. The default `c`,
 the largest eigenvalue of `G^-1`, makes the explicit remainder no larger than the
-exact part; below half of it large steps are unstable. The remainder is as stiff as the
+exact part; below 0.5964 of it large steps are unstable, with `SpectralETDRK4` below half. The remainder is as stiff as the
 exact part, so expect order 1.5 to 2 in time rather than 4, with errors that grow with
 the distortion. Steps are cheap, which pays on nearly round solids at low accuracy;
 otherwise use `solid_imex`, which has no split. For waves the split is unstable unless

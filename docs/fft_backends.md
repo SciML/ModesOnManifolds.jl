@@ -21,8 +21,7 @@ at most three and also need `plan_fft!` and `plan_bfft!`.
 
 ## FFTL on GPU compared with cuFFT
 
-Measured on an A100 80GB (`bench/purefft/gpu_fftl_cufft.jl`, `gpu_app.jl`;
-results in `bench/results/purefft_gpu*.json`):
+Measured on an A100 80GB with `gpu_fftl_cufft.jl` and `gpu_app.jl` in `bench/purefft`:
 
 - Speed of single real transforms in 2D to 4D: 0.8 to 1.3 times cuFFT's.
 - Memory: FFTL plans hold work buffers, about 1 GB for a forward and backward

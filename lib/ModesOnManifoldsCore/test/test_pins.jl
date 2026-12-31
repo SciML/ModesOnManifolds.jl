@@ -32,7 +32,9 @@ rough_coefficients(p, s = 1) = analyze(p, rough(gridsize(p), s))
 logistic!(dU, U, ctx, params, t) = foreach((d, u) -> d .+= u .- u .^ 3 .+ 0.1cos(t), dU, U)
 diffusion(λ, ds, params) = (0.05 .* λ,)
 wave(λ, ds, params) = ((0, 1), (λ, -0.1))
-final(prob, U0; T = 0.05, dt = 0.02, kw...) = solve(prob, U0, (0.0, T); dt, kw...).u[end]
+# The digests are older than the present default of `alg`, which has its own pins at the end.
+final(prob, U0; T = 0.05, dt = 0.02, alg = SpectralETDRK4()) = solve(prob, U0, (0.0, T); dt, alg).u[end]
+final_by_default(prob, U0) = solve(prob, U0, (0.0, 0.05); dt = 0.02).u[end]
 
 const PINS = Pair{String, Function}[]
 pin(f, name) = push!(PINS, name => f)
@@ -282,6 +284,29 @@ pin("cylinder internals") do
     return (ρ, w), map(MM._cylinder_disc_rule, (2, 3, 20)), Tuple(disc), Tuple(slab), modes, map(m -> MM._cylinder_disc_stiffness(m, 9), (0, 3, 9))
 end
 
+pin("default stepper, closed domains") do
+    torus, sphere = plan(TorusDomain([1.0 0.5; 0.0 0.9], (12, 10))), plan(SphereDomain(9; oversample = 3 // 2))
+    u = rough(gridsize(torus))
+    return final_by_default(SpectralProblem(torus, 1; symbol = diffusion, nonlinear! = logistic!), (u,)),
+        final_by_default(SpectralProblem(torus, 2; symbol = wave, nonlinear! = logistic!), (u, 2 .* u)),
+        final_by_default(SpectralProblem(sphere, 1; symbol = diffusion, nonlinear! = logistic!), (synthesize(sphere, rough_coefficients(sphere)),))
+end
+
+for (name, domain) in ("ball" => BallDomain(6; boundary = :dirichlet, degree = 8), "annulus" => AnnulusDomain(4, 7; r1 = 0.7, r2 = 1.6, h_inner = Inf, h_outer = 0.7))
+    pin("default stepper, $name with moving walls") do
+        p = plan(domain)
+        walls = NamedTuple(face => rough(MM._wall_size(p, face), 2) for face in keys(wall_faces(p)))
+        problem = SpectralProblem(p, 1; symbol = diffusion, nonlinear! = logistic!, walls = (_, t) -> (map(g -> (1 + t) .* g, walls),), diffusion = 0.05)
+        return final_by_default(problem, (synthesize(p, rough_coefficients(p)),))
+    end
+end
+
+pin("default stepper, cylinder") do
+    p = plan(CylinderDomain(3, 6, 5; radius = 0.7, height = 1.8, k_r = 2, k_z = 5, heat_capacity = 3, h_side = Inf, h_top = 1))
+    source!(q, T, ctx, params, t) = (q .= 0.3 .* T .- 0.1 .* T .^ 3 .+ sin(t))
+    return final_by_default(cylinder_problem(p; source!, side = t -> 1 + t), (synthesize(p, rough_coefficients(p)),))
+end
+
 const PLATFORM = "julia 1.12.6, alderlake, FFTL 0.3.6, check-bounds 0"
 
 # name => (digest, weighted sum, sum of absolute values)
@@ -325,6 +350,10 @@ const RECORDED = Dict{String, Tuple{UInt64, Float64, Float64}}(
     "Navier-Stokes" => (0x252417dc132fd6af, 2.775702215695964, 424.6973210327293),
     "Maxwell" => (0xc5f42319d19acc9a, -55.340345222082554, 1736.9659585727507),
     "cylinder internals" => (0x916d6a887e7e2add, -1992.1443623777811, 9552.876899108067),
+    "default stepper, closed domains" => (0x75f09a069ae76445, -3.868687474672313, 754.2156811573063),
+    "default stepper, ball with moving walls" => (0x95d0f186588c32b5, 3.729321514736241, 137.7425018915973),
+    "default stepper, annulus with moving walls" => (0xf1e01eaf390b7073, 0.5955190814765601, 33.783521959445494),
+    "default stepper, cylinder" => (0xb1db601570634f55, -0.2848686522674571, 74.09326416130186),
 )
 
 function run_pins()

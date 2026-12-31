@@ -78,7 +78,7 @@ end
 end
 
 # The split heat solve loses accuracy with area contrast (e^{4s}), hence the smaller dt.
-@testset "Möbius-warped sphere, strength $s" for (s, Ls, dt) in ((0.5, (8, 16, 32), 0.01), (1.5, (32, 64, 96), 6.25e-4))
+@testset "Möbius-warped sphere, strength $s" for (s, Ls, dt) in ((0.5, (8, 16, 32), 0.01), (1.5, (32, 64, 96), 5e-4))
     results = map(Ls) do L
         p = sphere(L)
         S = ParametricSurface(p, mobius_embedding(p; strength = s, axis = (1, 2, 2))...)
@@ -175,9 +175,17 @@ end
 @testset "splitting stability threshold" begin
     S = ParametricSurface(sphere(16), mobius_embedding(sphere(16); strength = 0.75)...; conformal_tol = Inf)
     u0 = exp.(S.positions[1] .+ S.positions[2] .* S.positions[3])
-    run(c) = maximum(abs, final(surface_problem(S, 1; diffusion = (1.0,), c), (u0,), 20.0; dt = 0.5)[1])
-    @test run(reference_coefficient(S)) <= maximum(u0)
-    @test !(run(S.bounds[2] / 4) <= 1e3)
+    run(c, alg) = maximum(abs, final(surface_problem(S, 1; diffusion = (1.0,), c), (u0,), 20.0; dt = 0.5, alg)[1])
+    # The remainder is -ρ c Δ_0 with ρ >= 1 - S.bounds[2] / c. On stiff modes a step multiplies by 2ρ⁴ - ρ² with
+    # SpectralETDRK4 and by 4ρ⁴ - 2ρ³ - ρ² with SpectralETDRK4K: at most 1 for ρ >= -1 and for ρ >= -0.676.
+    midway = (S.bounds[1] + S.bounds[2]) / 2
+    @test midway < 0.55 * S.bounds[2] && reference_coefficient(S) ≈ 0.65 * S.bounds[2]
+    for alg in (SpectralETDRK4(), SpectralETDRK4K())
+        @test run(reference_coefficient(S), alg) <= maximum(u0)
+        @test !(run(S.bounds[2] / 4, alg) <= 1e3)
+    end
+    @test run(midway, SpectralETDRK4()) <= maximum(u0)
+    @test !(run(midway, SpectralETDRK4K()) <= 1e3)
 end
 
 @testset "ellipsoid and blob area" begin

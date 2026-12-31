@@ -115,7 +115,6 @@ end
 
 wall_faces(d::AbstractBallDomain) = (; wall = d.α)
 _with_walls(d::AbstractBallDomain, h) = _replace(d; α = h.wall)
-_wall_position(d::AbstractBallDomain, _) = (length(coordinates(d)), 1)
 quadrature_weights(p::AbstractBallPlan, face::Symbol) = (_check_face(p, face); quadrature_weights(_sphere(p)))
 
 # Coefficients of the data on the sphere, with a last dimension 1 for the radial index.

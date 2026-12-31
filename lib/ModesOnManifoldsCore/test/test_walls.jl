@@ -254,21 +254,22 @@ end
 # A stepper with a reaction, and data in arrays that are used again.
 function reaction_stepper(p, g)
     data = map(copy, g)
-    walls(_, t) = (foreach((x, y) -> x .= cos(t) .* y, data, g); (data,))
+    walls(_, t) = (map((x, y) -> (x .= cos(t) .* y; nothing), values(data), values(g)); (data,))
     react!(dU, U, _, _, _) = (dU[1] .= U[1] .- U[1] .^ 3; nothing)
     problem = SpectralProblem(p, 1; symbol = (λ, _, _) -> (λ,), nonlinear! = react!, walls = isempty(g) ? nothing : walls)
     return ETDStepper(problem, 0.01; alg = SpectralETDRK4K()), MM.new_state(p, 1)
 end
 
-# Bytes per call, about 1.4 times the largest of the three kinds of wall as measured. The load, needed
-# several times per step, allocates only on the 4-ball, in `analyze!` of the 3-sphere.
+# Bytes per call for fixed walls, about 1.4 times as measured; `step` is what moving wall data add to
+# a step without walls. What is left on the balls are the tasks of the transforms on the sphere and
+# the arrays of its `gradient`, on the solid torus headers of reshaped arrays.
 const BYTES = Dict(
-    "ball" => (load = 0, lift = 9_000, gradient = 85_000, step = 85_000),
-    "4-ball" => (load = 10_000, lift = 27_000, gradient = 90_000, step = 250_000),
-    "cylinder" => (load = 0, lift = 2_200, gradient = 6_600, step = 8_000),
-    "periodic cylinder" => (load = 0, lift = 1_800, gradient = 3_800, step = 5_400),
-    "solid torus" => (load = 0, lift = 13_000, gradient = 35_000, step = 53_000),
-    "annulus" => (load = 0, lift = 32_000, gradient = 66_000, step = 720_000),
+    "ball" => (load = 0, lift = 7_500, gradient = 85_000, step = 22_000),
+    "4-ball" => (load = 9_000, lift = 25_000, gradient = 70_000, step = 114_000),
+    "cylinder" => (load = 0, lift = 0, gradient = 0, step = 0),
+    "periodic cylinder" => (load = 0, lift = 0, gradient = 0, step = 0),
+    "solid torus" => (load = 0, lift = 300, gradient = 900, step = 900),
+    "annulus" => (load = 0, lift = 0, gradient = 0, step = 0),
 )
 
 @testset "allocations, $name" for (name, d0) in walled(false)
@@ -279,8 +280,10 @@ const BYTES = Dict(
         stepper, u = reaction_stepper(p, g)
         bytes = (load = allocated(wall_load!, b, p, g), lift = allocated(wall_lift!, w, p, g),
             gradient = allocated(wall_lift_gradient!, v, p, g), step = allocated(step!, stepper, u, 0.0))
-        println("bytes per call, $name, $kind: ", bytes, ", step without walls ", allocated(step!, reaction_stepper(p, (;))..., 0.0))
-        @test all(map(<=, bytes, BYTES[name]))
+        without = allocated(step!, reaction_stepper(p, (;))..., 0.0)
+        println("bytes per call, $name, $kind: ", bytes, ", step without walls ", without)
+        @test all(map(<=, merge(bytes, (; step = bytes.step - without)), BYTES[name]))
+        isinf(h) || @test bytes.lift == bytes.gradient == 0
     end
 end
 

@@ -346,8 +346,8 @@ whose modes do not move. `current!(J, ctx, params, t)` writes the
 grid components of the current density.
 
 `permittivity` may be a grid array. Then `1/ε = 1/ε₀ + (1/ε - 1/ε₀)` with `1/ε₀` the middle
-of the range of `1/ε`, and the second part is explicit. ETDRK4 amplifies it slightly at any
-step: energy grows at a rate that falls like `h^4` to `h^5` and is negligible for
+of the range of `1/ε`, and the second part is explicit. `SpectralETDRK4` amplifies it slightly
+at any step, `SpectralETDRK4K` less: energy grows at a rate that falls like `h^4` to `h^5` and is negligible for
 `h k_max c₀ max|ε₀/ε - 1| <= 1/4` and `h k_max c₀ <= 1`. `div B` stays zero and `div D` obeys `∂t div D = -div J` to
 round-off in all cases, because only curls and `J` enter.
 """

@@ -545,26 +545,29 @@ function _add_wall_load!(b, p::SolidTorusPlan{T}, face, g) where {T}
     return _ring_inflow!(b, p, data)      # the only face
 end
 
-function _ring_lift!(u, p, table, harmonics, wave = :wave, factor = nothing)
+# `tables(part)` gives the radial functions of the modes, that of the wall function, and the waves.
+function _ring_lift!(tables::F, u, p, factor = nothing) where {F}
     fill!(p.packed, 0)
     for part in p.parts
-        data = part.wall_data
-        _ring_apply!(part.section, part.lift, data, false)
-        _ring_radial!(part, getfield(part, table))
-        part.angular .+= getfield(part, harmonics) .* reshape(permutedims(data), 1, size(data, 2), :)
-        mul!(_ring_packed(p), _ring_angular(part), transpose(getfield(part, wave)), true, true)
+        values, harmonics, wave = tables(part)
+        _ring_apply!(part.section, part.lift, part.wall_data, false)
+        _ring_radial!(part, values)
+        for i in axes(harmonics, 3)
+            view(part.angular, :, :, i) .+= view(harmonics, :, :, i) .* transpose(view(part.wall_data, i, :))
+        end
+        mul!(_ring_packed(p), _ring_angular(part), transpose(wave), true, true)
     end
     return _ring_to_grid!(u, p, factor)
 end
 function _wall_lift!(w, p::SolidTorusPlan, walls)
     _ring_wall_data!(p, _face_data!(p.wall_grid, p, :side, walls.side))
-    return _ring_lift!(w, p, :values, :harmonics)
+    return _ring_lift!(part -> (part.values, part.harmonics, part.wave), w, p)
 end
 function _wall_lift_gradient!((vr, vθ, vφ), p::SolidTorusPlan{T}, walls) where {T}
     _ring_wall_data!(p, _face_data!(p.wall_grid, p, :side, walls.side))
-    _ring_lift!(vr, p, :dr, :harmonics_dr)
-    _ring_lift!(vθ, p, :dθ, :harmonics_dθ, :turn)
-    _ring_lift!(vφ, p, :values, :harmonics, :wave, view(p.dφ, 1:1, :))
+    _ring_lift!(part -> (part.dr, part.harmonics_dr, part.wave), vr, p)
+    _ring_lift!(part -> (part.dθ, part.harmonics_dθ, part.turn), vθ, p)
+    _ring_lift!(part -> (part.values, part.harmonics, part.wave), vφ, p, view(p.dφ, 1:1, :))
     vφ ./= T(p.domain.major_radius) .* p.h
     return nothing
 end

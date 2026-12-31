@@ -1,6 +1,6 @@
-# SpectralETDRK4K (Krogstad's stages) against SpectralETDRK4 (Cox–Matthews): the same linear
-# part, order 4 on every kind of domain, and the orders at Dirichlet walls. The orders of the
-# default scheme at the same walls are in test_hypersphere.jl.
+# SpectralETDRK4K (Krogstad's stages), the default, against SpectralETDRK4 (Cox–Matthews): the same linear
+# part, order 4 on every kind of domain, and the orders at Dirichlet walls. The orders of
+# SpectralETDRK4 at the same walls are in test_hypersphere.jl.
 # `test/test_krogstad.jl --cuda` runs the JLArray cases on CuArray (bench environment).
 
 using Test, ModesOnManifoldsCore, JLArrays, FFTW, LinearAlgebra
@@ -68,6 +68,15 @@ end
     end
 end
 
+@testset "the default" begin
+    p = plan(TorusDomain((2π,), (16,)))
+    prob = SpectralProblem(p, 1; symbol = (λ, _, _) -> (0.1 .* λ,), nonlinear! = (dU, U, _, _, t) -> (dU[1] .= U[1] .- U[1] .^ 3 .+ sin(t)))
+    start = (cos.(nodes(p)[1]),)
+    @test ETDStepper(prob, 0.1).alg isa SpectralETDRK4K
+    default = solve(prob, start, (0.0, 1.0); dt = 0.1).u[end]
+    @test default == final(prob, start, 1.0; dt = 0.1) != final(prob, start, 1.0; dt = 0.1, alg = SpectralETDRK4())
+end
+
 @testset "linear problems, $(nameof(ArrayType))" for ArrayType in (Array, DeviceArray)
     rng = MersenneTwister(3)
     random(p, n) = ntuple(_ -> ArrayType(randn(rng, gridsize(p))), n)
@@ -79,9 +88,9 @@ end
         U0 = random(p, n)
         for h in (0.1, 10.0)
             # Without an explicit part both schemes apply the same exponential.
-            default = final(problem(p, nothing), U0, 3h; dt = h, alg = SpectralETDRK4())
-            @test final(problem(p, nothing), U0, 3h; dt = h) == default
-            n == 2 && @test final(problem(p, nothing!), U0, 3h; dt = h) == default
+            other = final(problem(p, nothing), U0, 3h; dt = h, alg = SpectralETDRK4())
+            @test final(problem(p, nothing), U0, 3h; dt = h) == other
+            n == 2 && @test final(problem(p, nothing!), U0, 3h; dt = h) == other
         end
     end
     # u_tt = Δu + 1 + cos x from rest, exact in one step of any size: block φ functions.
@@ -184,7 +193,7 @@ end
     prob = SpectralProblem(p, 1; symbol, nonlinear! = reaction!)
     @test all(>(3.9), convergence("reaction", prob, exact; steps = (32, 64, 128)))
 
-    # ½ r ∂u/∂r: about 3, against 2.5 for the default scheme.
+    # ½ r ∂u/∂r: about 3, against 2.5 for SpectralETDRK4.
     r = nodes(p)[name === :ball ? 3 : name === :B4 ? 4 : 1]
     advection!(dU, U, ctx, _, t) =
         (dU[1] .= 0.5 .* r .* gradient(ctx.plan, ctx.a[1])[1] .- sin(t) .* w .- cos(t) .* (κ .* Δw .+ 0.5 .* x∇w))

@@ -492,11 +492,12 @@ function _cylinder_wall_data!(p, face, g, turn = false)
     scratch, K = face === :side ? p.walls.side : p.walls.ends, p.domain.M + 1
     mul!(scratch.data, _face_data!(scratch.grid, p, face, g), p.angular_adjoint)
     turn || return scratch
-    m = reshape(imag.(view(p.dθ, 1, 1, :)), 1, :)
-    re, im_ = _cylinder_halves(scratch.data, K)
-    re_ = copy(re)
-    re .= .-m .* im_
-    im_ .= m .* re_
+    for i in 1:K
+        m, re, im_, re_ = eltype(p.r)(i - 1), view(scratch.data, :, i), view(scratch.data, :, K + i), view(scratch.mapped, :, i)
+        re_ .= re
+        re .= .-m .* im_
+        im_ .= m .* re_
+    end
     return scratch
 end
 
@@ -525,21 +526,20 @@ end
 
 function _cylinder_lift!(u, p, walls; ∂r = false, ∂z = false, ∂θ = false)
     tables = p.walls
-    nr, nz, _ = gridsize(p)
-    orders = coeffsize(p)[3]
-    halves = (view(p.slabs, :, 1:nz, :), view(p.slabs, :, (nz + 1):(2nz), :))
+    nz, orders = gridsize(p)[2], coeffsize(p)[3]
     fill!(p.slabs, 0)
-    _foreach_wall(walls) do face, g
+    _foreach_fixed_wall(p, walls) do face, g
         (; data, mapped) = _cylinder_wall_data!(p, face, g, ∂θ)
-        if face === :side
-            mul!(mapped, ∂z ? tables.daxial_map : tables.axial_map, data)
-            radial = ∂r ? tables.dradial : tables.radial
-            foreach((out, x) -> out .+= radial .* reshape(x, 1, nz, orders), halves, _cylinder_halves(mapped, orders))
-        else
-            table = ∂r ? tables.dradial_map : tables.radial_map
-            foreach(i -> mul!(view(mapped, :, i), view(table, :, :, mod1(i, orders)), view(data, :, i)), 1:(2orders))
-            axial = transpose(view(∂z ? tables.daxial : tables.axial, :, face === :base ? 1 : 2))
-            foreach((out, x) -> out .+= axial .* reshape(x, nr, 1, orders), halves, _cylinder_halves(mapped, orders))
+        face === :side && mul!(mapped, ∂z ? tables.daxial_map : tables.axial_map, data)
+        for i in 1:(2orders)
+            m = mod1(i, orders)
+            out = view(p.slabs, :, i > orders ? ((nz + 1):(2nz)) : (1:nz), m)
+            if face === :side
+                out .+= view(∂r ? tables.dradial : tables.radial, :, :, m) .* transpose(view(mapped, :, i))
+            else
+                mul!(view(mapped, :, i), view(∂r ? tables.dradial_map : tables.radial_map, :, :, m), view(data, :, i))
+                out .+= transpose(view(∂z ? tables.daxial : tables.axial, :, face === :base ? 1 : 2)) .* view(mapped, :, i)
+            end
         end
     end
     return _cylinder_to_grid!(u, p)
@@ -562,7 +562,7 @@ function _evaluate_lift(p::CylinderPlan{T}, walls, (x, y, z)) where {T}
     ρ_nodes, wρ = _cylinder_disc_rule(d.nr)
     ζ_nodes, wζ = _cylinder_axial_rule(d)
     total = zeros(length(ρ))
-    _foreach_wall(walls) do face, g
+    _foreach_fixed_wall(p, walls) do face, g
         G = Float64.(Array(_cylinder_wall_data!(p, face, g).data))
         for m in 0:d.M
             q, c = p.disc[m + 1], complex.(G[:, m + 1], G[:, K + m + 1])
@@ -708,6 +708,9 @@ params, t)` writes the heat source per volume, given the temperature on the grid
 
 The state is the L² projection of `T` onto the modes. On faces with `h = Inf` those
 vanish: add `wall_lift` at the final time to the fields that `solve` returns.
+
+The default scheme of `solve` has changed from `SpectralETDRK4` to `SpectralETDRK4K`, which matters
+if `source!` depends on `T`; `alg = SpectralETDRK4()` reproduces the earlier results bit for bit.
 """
 function cylinder_problem(p::CylinderPlan; source! = nothing, side = nothing, base = nothing, top = nothing, params = nothing)
     walls(t) = (; side = _wall_data(side, t), base = _wall_data(base, t), top = _wall_data(top, t))
@@ -735,7 +738,7 @@ end
 
 Temperature at `tspan[2]` by semi-implicit BDF of the given `order` (1 to 4), arguments
 as in `cylinder_problem`. Conduction and wall data are implicit, which is a division per
-mode, and the source is extrapolated. The first `order - 1` steps are ETDRK4.
+mode, and the source is extrapolated. The first `order - 1` steps are `SpectralETDRK4`.
 """
 function cylinder_imex(
         p::CylinderPlan{T}, T0, tspan; dt, order::Integer = 4, source! = nothing,
@@ -757,7 +760,7 @@ function cylinder_imex(
     combine(weights, xs) = sum(T(w) .* x for (w, x) in zip(weights, xs))
 
     α, γ = _SBDF[order]
-    starter = order == 1 ? nothing : ETDStepper(cylinder_problem(p; source!, side, base, top, params), h)
+    starter = order == 1 ? nothing : ETDStepper(cylinder_problem(p; source!, side, base, top, params), h; alg = SpectralETDRK4())
     history = [analyze(p, T0)]                 # newest first
     sources = [source(history[1], t0)]
     for k in 1:steps

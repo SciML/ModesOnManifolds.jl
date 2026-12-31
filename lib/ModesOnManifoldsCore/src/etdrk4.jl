@@ -130,21 +130,20 @@ struct SpectralETD1 <: SciMLBase.AbstractODEAlgorithm end
 """
     SpectralETDRK4()
 
-Fourth-order exponential Runge–Kutta scheme of Cox and Matthews, the default. Prefer it to
-[`SpectralETDRK4K`](@ref) for stiff dispersive problems at large steps, such as KdV.
+Fourth-order exponential Runge–Kutta scheme of Cox and Matthews. Prefer it to the default,
+[`SpectralETDRK4K`](@ref), for stiff dispersive problems at large steps, such as KdV.
 """
 struct SpectralETDRK4 <: SciMLBase.AbstractODEAlgorithm end
 
 """
     SpectralETDRK4K()
 
-Krogstad's variant of `SpectralETDRK4` (Cox–Matthews): the same four evaluations and
-final weights, other internal stages. It keeps order 4 for reactions with data that vary in time
+The default: Krogstad's variant of [`SpectralETDRK4`](@ref) (Cox–Matthews), with the same four
+evaluations and final weights and other internal stages. It keeps order 4 for reactions with data that vary in time
 on a wall, where `SpectralETDRK4` falls to 2.4 at worst. With gradient terms such as `u ∂u` at
 walls both lose order: measured were 2.5 to 4.1 for this one, 2 to 3.1 for the other, and 4 for
-[`SpectralBDF`](@ref). One more weight array.
-Prefer it for sources, wall data or gradient terms at walls, and for long runs of waves with
-a weak explicit term, where its energy drift was lower.
+[`SpectralBDF`](@ref). In long runs of waves with a weak explicit term its energy drift was lower.
+One more weight array.
 """
 struct SpectralETDRK4K <: SciMLBase.AbstractODEAlgorithm end
 
@@ -308,7 +307,7 @@ function _integrate_loads!(q::WallIntegrals, w::WallTerms, prob, t, h)
     load!(k, time) = _add_loads!(fill!(q.loads[k], 0), w, prob, prob.params, time)
     # The end of the last step is the start of this one.
     _same_time(t, q.end_time[], h) ? (q.loads[1] .= q.loads[4]) : load!(1, t)
-    foreach(k -> constant ? (q.loads[k] .= q.loads[1]) : load!(k, t + (1 / 4, 1 / 2, 1)[k-1] * h), 2:4)
+    foreach(k -> constant ? (q.loads[k] .= q.loads[1]) : load!(k, t + (1 / 4, 1 / 2, 1.0)[k-1] * h), 2:4)
     q.end_time[] = t + h
     fill!(q.half, 0)
     fill!(q.full, 0)
@@ -330,12 +329,12 @@ struct ETDStepper{A,P,C,S,G,H,W,Q}
 end
 
 """
-    ETDStepper(problem, h; alg = SpectralETDRK4())
+    ETDStepper(problem, h; alg = SpectralETDRK4K())
 
 Precomputed fixed-step integrator. `step!(stepper, u, t)` advances the state
 array `u` in place from `t` to `t + h`.
 """
-function ETDStepper(prob::SpectralProblem{NF}, h; alg = SpectralETDRK4()) where {NF}
+function ETDStepper(prob::SpectralProblem{NF}, h; alg = SpectralETDRK4K()) where {NF}
     p = prob.plan
     λ = laplacian_eigenvalues(p)
     T = eltype(λ)
@@ -513,13 +512,13 @@ end
 _step_count(t0, tf, dt) = max(1, ceil(Int, (tf - t0) / dt - 1e-8))
 
 """
-    solve(problem::SpectralProblem, U0::Tuple, tspan; dt, alg = SpectralETDRK4(), saveat = nothing)
+    solve(problem::SpectralProblem, U0::Tuple, tspan; dt, alg = SpectralETDRK4K(), saveat = nothing)
 
 Integrate from the grid fields `U0`. `saveat` is a spacing or a collection of
 times; `tspan` endpoints are always saved. Steps are shortened where needed to
 land on the save times. Returns `(t, u)` with `u[k]` a tuple of grid fields.
 """
-function SciMLBase.solve(prob::SpectralProblem, U0::Tuple, tspan; dt, alg = SpectralETDRK4(), saveat = nothing)
+function SciMLBase.solve(prob::SpectralProblem, U0::Tuple, tspan; dt, alg = SpectralETDRK4K(), saveat = nothing)
     length(U0) == nfields(prob) || throw(DimensionMismatch("expected $(nfields(prob)) initial fields"))
     t0, tf = float.(tspan)
     tf > t0 && dt > 0 || throw(ArgumentError("need tspan[2] > tspan[1] and dt > 0"))

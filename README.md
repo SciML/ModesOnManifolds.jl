@@ -11,8 +11,17 @@ code is generic over the array type, so it runs on CPU and GPU arrays; MIT licen
 A reaction–diffusion pattern on a surface given only as a triangle mesh
 ([mp4](docs/readme/blob_pattern.mp4), [code](docs/ARRAYS.md#the-simulation-behind-the-animation)).
 
-Nothing is registered yet, and the API may change. In a clone of this repository, add both packages
-and what the examples use:
+Nothing is registered yet, and the API may change. To install both packages, and what the examples
+use, on Julia 1.12:
+
+```julia
+using Pkg
+url = "https://github.com/SciML/ModesOnManifolds.jl"
+Pkg.add([PackageSpec(; url, subdir = "lib/ModesOnManifoldsCore"), PackageSpec(; url)])
+Pkg.add(["ModelingToolkit", "DomainSets"])     # for the examples
+```
+
+To work on the packages, use a clone instead. From its root:
 
 ```julia
 using Pkg
@@ -41,7 +50,7 @@ ics = [u(0, x, y, z) ~ 1 - spot / 2, v(0, x, y, z) ~ spot / 4]
     [Du => 4e-4, Dv => 2e-4, F => 0.035, k => 0.06])
 
 prob = discretize(gs, SpectralDiscretization(Ω, t; L = 63))
-sol = solve(prob, SpectralETDRK4(); dt = 1.0, saveat = 100.0)
+sol = solve(prob; dt = 1.0, saveat = 100.0)
 sol.retcode, sol.t, sol[v(t, x, y, z)]            # times are the first axis
 sol(2000.0, 0.0, 0.0, 1.0; dv = v(t, x, y, z))    # v at the north pole
 ```
@@ -96,6 +105,11 @@ Work-precision diagrams against MethodOfLines.jl and Ferrite.jl are in `docs/fig
 `bench/wpd/run_all.sh` reproduces them. All problems have exact solutions, errors are measured at
 each method's own nodes, and times are solve times on a shared machine (run-to-run spread about
 1.3 times, so read margins under 2 times as ties). Our runs used 4 threads; Ferrite ran on one.
+They used the Cox–Matthews scheme, `SpectralETDRK4`, which measures the same as the present default on
+these periodic problems (median error ratio 1.00, cost per step 0.98 to 1.03).
+The benchmarks on curved surfaces used an earlier coefficient for the implicit part. The present default
+is more conservative. On the benchmark surface the time-step error is unchanged to within 20%; on
+strongly distorted surfaces it is up to about 6 times larger than with the earlier settings.
 
 ![Work-precision diagram for Allen–Cahn in two dimensions](docs/figures/wpd_allencahn2d.png)
 
@@ -103,10 +117,10 @@ each method's own nodes, and times are solve times on a shared machine (run-to-r
 
 | Problem | Error | This package | Best other |
 |---|---|---|---|
-| Allen–Cahn, 2D periodic | 10⁻⁵ | 0.24 ms | MethodOfLines Fourier, 2.0 ms |
-| Allen–Cahn, 2D periodic | 10⁻⁹ | 6.7 ms | MethodOfLines Fourier, 175 ms |
-| Reaction–diffusion, 3D periodic | 10⁻⁵ | 9.3 ms | Ferrite quadratic, 15 s |
-| Allen–Cahn on the sphere | 10⁻⁵ | 37 ms | Ferrite quadratic, 1.1 s |
+| Allen–Cahn, 2D periodic | 10⁻⁵ | 0.3 ms | MethodOfLines Fourier, 1.6 ms |
+| Allen–Cahn, 2D periodic | 10⁻⁹ | 9 ms | MethodOfLines Fourier, 75 ms |
+| Reaction–diffusion, 3D periodic | 10⁻⁵ | 8 ms | Ferrite quadratic, 13 s |
+| Allen–Cahn on the sphere | 10⁻⁵ | 36 ms | Ferrite quadratic, 0.6 s |
 
 **Where it is slower.**
 
@@ -162,17 +176,23 @@ pipeline warns when its own estimate exceeds 0.5%, and finite elements are the r
   change it; it can change the data.
 - **Time order with walls.** Orders measured with moving wall data:
 
-  | Terms besides `κ * Δ(u)` | `SpectralETDRK4K`, the default with walls | `SpectralBDF(4)` |
+  | Terms besides `κ * Δ(u)` | the default | `SpectralBDF(4)` |
   |---|---|---|
   | reaction and source | 3.8 to 4.1 | 3.8 to 4.1 |
   | first derivatives of `u` | 2.5 to 4.1 | 3.9 to 4.1 |
-  | variable or nonlinear diffusion | 1.4 to 2.8 | 3.9 to 4.0 where stable |
+  | variable or nonlinear diffusion | 2.0 to 3.2 | 3.9 to 4.0 where stable |
+
+  The default is `SpectralETDRK4K`, and `SpectralETDRK4` for variable or nonlinear diffusion. The last
+  row holds down to errors of about 1e-7; see [docs/SYMBOLIC.md](docs/SYMBOLIC.md).
 
 - **Variable diffusion limits the step.** In `div(k * ∇(u))` only the constant part of `k` is implicit.
-  Two warnings cover this. If the solution becomes infinite or `NaN`, a warning names the cause and
-  `sol.retcode` is `Unstable`. `SpectralBDF` warns when it starts on such a problem, because it is
-  stable only while the varying part is below about 1/15 of the constant part, and beyond that it can
-  return wrong finite values with the retcode `Success`.
+  For stability at large steps it must be at least 0.5 of the largest value of `k` with
+  `SpectralETDRK4`, the default for such terms, and 0.596 with `SpectralETDRK4K` (measured). Below that
+  the result can be wrong but finite, with the retcode `Success`. If `k` depends on position only, a
+  warning at the start names the ratio. If `k` depends on `u` there is no such check: halve `dt` and
+  compare. `SpectralBDF` always warns on such terms, because it is stable only while the varying part is
+  below about 1/15 of the constant part. If the solution becomes infinite or `NaN`, `sol.retcode` is
+  `Unstable` and a warning names the cause.
 - **Geometry.** Meshes must describe one closed surface without through-holes. Sharp edges converge
   only algebraically, strongly bent shapes and thin limbs converge slowly, and accuracy is limited by
   the mesh. With the older `sphere_map`, elongated shapes also lose accuracy quickly.

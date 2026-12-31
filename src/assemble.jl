@@ -265,6 +265,7 @@ struct Template{S,P,F,A,N,K<:Tuple}
     walls::Any
     oversample::Float64
     parametric_initial::Bool
+    diffusion::Any        # field index => kernels of `explicit_diffusion`
 end
 
 function Template(sys::SpectralSystem)
@@ -275,8 +276,10 @@ function Template(sys::SpectralSystem)
     nonlinear! = !evolving || isempty(sys.pointwise) ? nothing :
         build_pointwise(c, p, disc.domain, sort!(collect(sys.pointwise); by = first), arrays)
     kernels = Tuple(grid_kernels(c, arrays, on_each))
+    diffusion = evolving ? [i => explicit_diffusion(sys, i) for i in eachindex(c.calls)] : []
     return Template(sys, p, surface, arrays, nonlinear!, kernels, wall_data(c, p), oversample,
-        !all(ex -> parameter_free(c, ex), on_each))
+        !all(ex -> parameter_free(c, ex), on_each),
+        [i => grid_kernels(c, arrays, k) for (i, k) in diffusion if k !== nothing])
 end
 
 function SpectralPDEProblem(sys::SpectralSystem)

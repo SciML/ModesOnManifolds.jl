@@ -187,7 +187,7 @@ end
     x, y = nodes(p)
     prob = allen_cahn(p, 0.3)
     U0 = (0.6 .* sin.(x) .* cos.(y),)
-    reference = final(prob, U0, 1.0; dt = 0.005)[1]
+    reference = final(prob, U0, 1.0; dt = 0.005, alg = SpectralETDRK4())[1]
     split = split_ode_problem(prob, U0, (0.0, 1.0))
     sol = OrdinaryDiffEq.solve(split, OrdinaryDiffEqBDF.SBDF2(); dt = 0.01, adaptive = false, save_everystep = false)
     u = synthesize(p, reshape(sol.u[end], coeffsize(p)))

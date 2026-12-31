@@ -66,17 +66,21 @@ What this means in practice:
   sources and wall data, not for gradient terms, whose wall value depends on the solution. Reduction to a
   homogeneous problem by an extension is also the method of Arranz-Simón and Ostermann (arXiv:2510.21381)
   for inhomogeneous wall data.
-- **Krogstad's internal stages**: `alg = SpectralETDRK4K()`. Same four evaluations of `N` and the same final
+- **Krogstad's internal stages**: `SpectralETDRK4K`, the default. Same four evaluations of `N` and the same final
   weights; order 4 for reactions and about 3 for gradient terms.
 
-Tests: "order reduction at Dirichlet walls" in `lib/ModesOnManifoldsCore/test/test_hypersphere.jl` asserts order 3 and 2.5 for the
-default scheme and 4 with the lift; its upper bounds will fail if the default changes. `lib/ModesOnManifoldsCore/test/test_krogstad.jl`
-holds the orders of `SpectralETDRK4K`. The scripts behind the figures are in `bench/order_reduction/`.
+Tests: "order reduction at Dirichlet walls" in `lib/ModesOnManifoldsCore/test/test_hypersphere.jl` asserts order 3 and 2.5 for
+`SpectralETDRK4`, which it names, and 4 with the lift. `lib/ModesOnManifoldsCore/test/test_krogstad.jl`
+holds the orders of `SpectralETDRK4K`, the default. The scripts behind the figures are in `bench/order_reduction/`.
 
 ### Krogstad against Cox–Matthews away from walls
 
-`SpectralETDRK4` is still the default. From `bench/order_reduction/stability.jl` (all sections run together on
-the final code, 2026-12-30) and `cost.jl`:
+`SpectralETDRK4K` (Krogstad) is the default of `solve` and `ETDStepper`; `SpectralETDRK4` (Cox–Matthews) has to be
+named. The default changed on 2026-12-30: `alg = SpectralETDRK4()` reproduces the earlier results bit for bit, except on
+surfaces with `min(b) < 0.3 max(b)`, where the default `c` changed too (see "Splitting" below): there pass
+`c = sum(S.bounds) / 2` to the problem as well.
+Only `cylinder_imex` still takes its first steps with `SpectralETDRK4`, so that its results stay the same.
+From `bench/order_reduction/stability.jl` (all sections run together on the final code, 2026-12-30) and `cost.jl`:
 
 - Order 4 with both on closed domains and Neumann balls: Allen–Cahn, Gray–Scott, a cubic wave equation (block
   symbol), and Maxwell with variable permittivity. Linear problems are bitwise equal.
@@ -102,6 +106,18 @@ the final code, 2026-12-30) and `cost.jl`:
   with both if the current vanishes on the wall, and with Krogstad (not Cox–Matthews) if the modes are damped or
   the current is ramped up smoothly. A symmetric current with a tangential wall part fails too, so it is not
   the skewness.
+- **Splitting `c Δ_0` + remainder** (`surface_problem`, a coefficient `b(x)` against its reference `c`): with
+  `ρ = 1 - b/c` a step multiplies stiff modes by `2ρ⁴ - ρ²` with Cox–Matthews and by `4ρ⁴ - 2ρ³ - ρ²` with Krogstad. Over
+  all steps the first is stable for `|ρ| <= 1`, that is `c >= max(b)/2`, the second only for `ρ >= -0.6766`,
+  `c >= 0.5964 max(b)` (the root of `4ρ⁴ - 2ρ³ - ρ² = 1`). Eigenvalues of the step matrix on five surfaces (L = 14, steps 1e-3 to 1e4) put
+  the limit for Krogstad between 0.495 and 0.596. Further terms raise it: with Allen–Cahn at `u = ±1` on the worst of
+  three surfaces the largest stable step is 0.79 to 1.0 at `c = 0.6 max(b)` and at least 1.12 at 0.65, against 1.39 for
+  the reaction alone; for a flow with viscosity 0.1 it is 0.89 and 4.0. `reference_coefficient` is therefore at least
+  `0.65 max(b)`; midway between the bounds, as before, is less than that where `min(b) < 0.3 max(b)`, and a heat
+  equation on such a surface blew up. The price is accuracy: on dumbbell and spike shapes (L = 64, heat and Allen–Cahn)
+  the time-step error is up to 3 times that of the midway `c` where that is stable. Against the earlier default,
+  Cox–Matthews with the midway `c`, it is up to 6 times at moderate steps and 9 times at the smallest ones.
+  `solid_problem` has `c = max(b)`.
 - Cost: 1 to 8% more time per step (4 threads, machine loaded). One more weight array (7 instead of 6), no more φ
   evaluations and no more work arrays: 6 to 10% more memory in the stepper.
 

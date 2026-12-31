@@ -53,7 +53,7 @@ separate and do not cover everything.
   vertices, 3·10⁻⁵ at 160,000), so finite elements with curved elements are as good or better there.
   On exact geometry the error falls spectrally. For `surface_from_mesh` see
   [CAD_PIPELINE.md](CAD_PIPELINE.md).
-- At walls with time-varying forcing, the default `SpectralETDRK4` stepper drops from fourth to
-  about third order for reactions, and lower for gradient terms. `SpectralETDRK4K` (Krogstad
-  stages) restores fourth order for reactions and about third for gradient terms, at 1 to 8% more
-  time per step; the default remains better for stiff dispersive problems at large steps.
+- At walls with time-varying forcing, `SpectralETDRK4` (Cox–Matthews) drops from fourth to about
+  third order for reactions, and lower for gradient terms. The default, `SpectralETDRK4K` (Krogstad
+  stages), keeps fourth order for reactions and about third for gradient terms, at 1 to 8% more time
+  per step. `SpectralETDRK4` remains better for stiff dispersive problems at large steps.

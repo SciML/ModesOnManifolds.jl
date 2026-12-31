@@ -197,10 +197,18 @@ end
 
 Default coefficient `c` of the model Laplacian `c Δ_0` that `surface_problem`
 treats exactly: midway between the smallest and largest eigenvalue of `G^-1`
-(`1/ρ` if conformal). For parabolic problems, `c` below half the largest
-eigenvalue is unstable at large steps and `c` far above this loses accuracy.
+(`1/ρ` if conformal), but at least 0.65 times the largest. A step multiplies the
+stiffest modes by `4ρ⁴ - 2ρ³ - ρ²` with `SpectralETDRK4K` and by `2ρ⁴ - ρ²` with
+`SpectralETDRK4`, where `ρ = 1 - b/c` for an eigenvalue `b` of `G^-1`. For parabolic
+problems at large steps the first is unstable for `c` below 0.5964 times the
+largest eigenvalue (the root of `4ρ⁴ - 2ρ³ - ρ² = 1`), the second below half of it.
+Reaction and advection terms raise these limits; `c` far above them loses accuracy.
+
+Until 2026-12-30 the default was midway throughout: `c = sum(S.bounds) / 2` in
+`surface_problem` or `surface_vorticity_problem`, with `alg = SpectralETDRK4()` in
+`solve`, reproduces those results.
 """
-reference_coefficient(S::ParametricSurface) = (S.bounds[1] + S.bounds[2]) / 2
+reference_coefficient(S::ParametricSurface) = max((S.bounds[1] + S.bounds[2]) / 2, 13 * S.bounds[2] / 20)
 
 _is_matrix(x) = x isa AbstractMatrix || (x isa Tuple && all(row -> row isa Tuple, x))
 

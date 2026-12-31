@@ -54,6 +54,7 @@ struct HyperballPlan{Mode, T, d, D, S, F, A, C, R, W, G} <: AbstractBallPlan
 end
 
 coordinates(::HyperballDomain{d}) where {d} = NamedTuple{(_hyper_names(d - 1)..., :r)}(ntuple(j -> j == d ? :radial : j == d - 1 ? :periodic : :polar, d))
+_wall_position(::HyperballDomain{d}, _) where {d} = (d, 1)
 frame(::HyperballDomain{d}) where {d} = NamedTuple{(_hyper_names(d - 1)..., :r)}(
     ntuple(j -> j == d ? (1, _unit_scale) : (j + 1, (q...) -> q[d] * _hyper_scale(j)(q...)), d))
 _to_cartesian(::HyperballDomain{d}, q::Vararg{Any, d}) where {d} = _hyper_cartesian(Base.front(q), q[d])
@@ -210,15 +211,15 @@ analyze(p::HyperballPlan, u)
 
 "`gradient(p::HyperballPlan, a)`: grid components in the orthonormal frame `(e_r, e_θ1, ..., e_φ)`."
 function gradient(p::HyperballPlan{Mode, T, d}, a) where {Mode, T, d}
-    return _ball_gradient!(ntuple(_ -> similar(a, T, gridsize(p)), Val(d)), p, p.values, p.derivatives, a, p.dφ)
+    return _ball_gradient!(ntuple(_ -> similar(a, T, gridsize(p)), Val(d)), p, p.values, p.derivatives, a, a -> p.dφ .* a)
 end
 
-# The gradient for any table of radial functions, that of the modes or of the lift.
-function _ball_gradient!(v, p::HyperballPlan{Mode, T, d}, table, derivatives, a, dφ) where {Mode, T, d}
+# The gradient for any table of radial functions, that of the modes or of the lift. `∂φ(a)` is used last.
+function _ball_gradient!(v, p::HyperballPlan{Mode, T, d}, table, derivatives, a, ∂φ::F) where {Mode, T, d, F}
     _hyper_synthesize!(v[1], _hyperball_expand!(p, derivatives, a))
     r = nodes(p)[d]
     ntuple(Val(d - 1)) do j
-        _hyperball_expand!(p, table, j == d - 1 ? dφ .* a : a)
+        _hyperball_expand!(p, table, j == d - 1 ? ∂φ(a) : a)
         _hyper_synthesize!(v[j + 1], p.shells, j == d - 1 ? 0 : j)
         v[j + 1] ./= p.surface.sines[j] .* r
         return nothing
@@ -228,7 +229,7 @@ end
 
 _wall_lift!(w, p::HyperballPlan, walls) = _hyper_synthesize!(w, _hyperball_expand!(p, p.lift, _wall_coefficients!(p, walls.wall)))
 _wall_lift_gradient!(v, p::HyperballPlan, walls) =
-    _ball_gradient!(v, p, p.lift, p.lift_derivatives, _wall_coefficients!(p, walls.wall), p.wall_dφ)
+    _ball_gradient!(v, p, p.lift, p.lift_derivatives, _wall_coefficients!(p, walls.wall), a -> (a .= p.wall_dφ .* a))
 
 """
     divergence(p::HyperballPlan, v; noflux = false)

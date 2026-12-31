@@ -30,7 +30,7 @@ function run(label, sys, disc; kw...)
 end
 
 # Final state of a hand-written core problem started from the same initial data.
-reference(prob, hand; dt, tf) = solve(hand, prob.initial, (0.0, tf); dt).u[end]
+reference(prob, hand; dt, tf) = solve(hand, prob.initial, (0.0, tf); dt, alg = ModesOnManifolds.default_algorithm(prob)).u[end]
 # Time is the first axis of a solution field.
 final(sol, f) = copy(selectdim(sol[f], 1, length(sol.t)))
 final(sol) = final(sol, only(sol.dvs))
@@ -546,6 +546,7 @@ end
     @test solve(prob; dt = 0.1, saveat = [0.3, 0.7]).t == [0.3, 0.7]
     @test solve(prob; dt = 0.1, save_everystep = false).t == [0.0, 1.0]
 
+    @test solve(prob; dt = 0.1).alg isa SpectralETDRK4K
     integrator = init(prob, SpectralETDRK4(); dt = 0.1)
     @test integrator isa SciMLBase.DEIntegrator
     step!(integrator)
@@ -834,6 +835,55 @@ end
     """
     project = dirname(Base.active_project())
     @test read(`$(Base.julia_cmd()) --startup-file=no --project=$project -e $code`, String) == "true"
+end
+
+@testset "explicit diffusion: default scheme and check at the start" begin
+    T1, X = FlatTorus(2π), u(t, x)
+    problem(rhs, ps = []; T = 1.0, n = 32) = discretize(PDESystem([Dt(X) ~ rhs], [u(0, x) ~ exp(sin(2x) + cos(x))],
+        [x ∈ T1, t ∈ Interval(0.0, T)], [t, x], [X], ps; name = :sys), SpectralDiscretization(T1, t; n))
+    fraction = ModesOnManifolds.implicit_fraction
+    scheme(prob) = init(prob; dt = 0.1, warn_explicit = false).alg
+
+    # Krogstad's scheme reaches 2e19 and 3e245 here
+    for a in (0.7, 0.9)
+        prob = problem(div((1 + a * sin(x)) * ∇(X)); T = 50.0, n = 256)
+        sol = @test_logs solve(prob; dt = 0.1, save_everystep = false)
+        @test sol.alg isa SpectralETDRK4
+        mean = sum(selectdim(sol[X], 1, 1)) / length(sol[x])
+        @test maxdiff(final(sol, X), mean) < 1e-6
+        @test_logs (:warn, Regex("here $(round(1 / (1 + a); digits = 3)) of its largest value.*Use `SpectralETDRK4")) init(prob, SpectralETDRK4K(); dt = 0.1)
+    end
+
+    k = 1 + 0.9 * sin(x)
+    for rhs in (div(k * ∇(X)), Dx(k * Dx(X)), k * Δ(X), Δ(k * X), 2 * div(k * ∇(X)) + X^2)
+        @test fraction(problem(rhs)) ≈ 1 / 1.9
+        @test scheme(problem(rhs)) isa SpectralETDRK4
+    end
+    # not a function of position alone, or not the leading term
+    for rhs in (div((1 + X^2) * ∇(X)), Δ(X) + Δ(X^2), div((1 + sin(x) * cos(t)) * ∇(X)), Δ(sin(x) * X) - Δ(Δ(X)))
+        @test fraction(problem(rhs)) === nothing
+        @test scheme(problem(rhs)) isa SpectralETDRK4
+    end
+    for rhs in (Δ(X), Δ(X) + sin(x) * Dx(X) - X^3)
+        @test fraction(problem(rhs)) === nothing
+        @test scheme(problem(rhs)) isa SpectralETDRK4K
+    end
+
+    # too small for either scheme; the parameter is live
+    prob = problem(div((κ + sin(x)^2) * ∇(X)), [κ => 0.5])
+    @test_logs (:warn, r"here 0\.333 of its largest value.*halving") init(prob; dt = 0.1)
+    @test_logs init(prob; dt = 0.1, warn_explicit = false)
+    @test_logs init(remake(prob; p = [κ => 2.0]); dt = 0.1)
+
+    # directions of a torus are separate, and the metric of a surface counts
+    prob = discretize(torus_system([Dt(U) ~ k * Dx(Dx(U)) + 3 * Dy(Dy(U))], [u(0, x, y) ~ 1], [U]), SpectralDiscretization(T2, t; n = 16))
+    @test fraction(prob) ≈ 1 / 1.9
+    ellipsoid = CurvedSurface(p -> ((a, b, c) = cartesian_nodes(p); (a, b, 1.5 .* c)))
+    on_surface(rhs) = discretize(sphere_system([Dt(S) ~ rhs], [u(0, θ, φ) ~ cos(θ)], [S]; Ω = ellipsoid), SpectralDiscretization(ellipsoid, t; L = 15))
+    @test scheme(on_surface(Δ(S))) isa SpectralETDRK4K && fraction(on_surface(Δ(S))) === nothing
+    prob = on_surface(div((1 + 0.2 * cos(θ)) * ∇(S)))
+    c = reference_coefficient(prob.surface)
+    @test scheme(prob) isa SpectralETDRK4 && c / 1.2 / prob.surface.bounds[2] <= fraction(prob) + 1e-12 && fraction(prob) < c
 end
 
 include("walls.jl")

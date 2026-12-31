@@ -179,8 +179,8 @@ With `points` as in `evaluate`, values at any points of the domain, computed on 
 wall_lift(p::AbstractSpectralPlan, walls::NamedTuple) = wall_lift!(_grid(p), p, walls)
 function wall_lift!(w, p::AbstractSpectralPlan, walls::NamedTuple)
     size(w) == gridsize(p) || throw(DimensionMismatch("grid values must have size $(gridsize(p))"))
-    fixed = _fixed_walls(p, walls)
-    return isempty(fixed) ? fill!(w, 0) : _wall_lift!(w, p, fixed)
+    _check_faces(p, walls)
+    return _any_fixed(p, walls) ? _wall_lift!(w, p, walls) : fill!(w, 0)
 end
 
 """
@@ -193,17 +193,15 @@ the sum of the two.
 wall_lift_gradient(p::AbstractSpectralPlan, walls::NamedTuple) = wall_lift_gradient!(ntuple(_ -> _grid(p), length(gridsize(p))), p, walls)
 function wall_lift_gradient!(v::Tuple, p::AbstractSpectralPlan, walls::NamedTuple)
     length(v) == length(gridsize(p)) && all(x -> size(x) == gridsize(p), v) || throw(DimensionMismatch("need $(length(gridsize(p))) arrays of size $(gridsize(p))"))
-    fixed = _fixed_walls(p, walls)
-    isempty(fixed) ? foreach(x -> fill!(x, 0), v) : _wall_lift_gradient!(v, p, fixed)
+    _check_faces(p, walls)
+    _any_fixed(p, walls) ? _wall_lift_gradient!(v, p, walls) : foreach(x -> fill!(x, 0), v)
     return v
 end
 
-# The data on faces with h = Inf.
-function _fixed_walls(p, walls)
-    _check_faces(p, walls)
-    h = wall_faces(p)
-    return NamedTuple(face => walls[face] for face in keys(walls) if isinf(h[face]) && walls[face] !== nothing)
-end
+# Faces with h = Inf are the ones with a lift.
+_is_fixed(p, face) = isinf(wall_faces(p)[face])
+_any_fixed(p, walls) = any(map((face, g) -> g !== nothing && _is_fixed(p, face), keys(walls), values(walls)))
+_foreach_fixed_wall(f::F, p, walls) where {F} = _foreach_wall((face, g) -> (_is_fixed(p, face) && f(face, g); nothing), walls)
 
 """
     evaluate(p, a, points::NamedTuple, walls::NamedTuple = (;))
@@ -214,12 +212,13 @@ are: those of `coordinates(p)`, or Cartesian `(; x, y, z)`, from four dimensions
 """
 function evaluate(p::AbstractSpectralPlan, a, points::NamedTuple, walls::NamedTuple = (;))
     u = evaluate(p, a, _cartesian_points(p, points)...)
-    return isempty(_fixed_walls(p, walls)) ? u : u .+ wall_lift(p, walls, points)
+    _check_faces(p, walls)
+    return _any_fixed(p, walls) ? u .+ wall_lift(p, walls, points) : u
 end
 function wall_lift(p::AbstractSpectralPlan, walls::NamedTuple, points::NamedTuple)
     x = _cartesian_points(p, points)
-    fixed = _fixed_walls(p, walls)
-    return isempty(fixed) ? fill!(similar(x[1], eltype(laplacian_eigenvalues(p))), 0) : _evaluate_lift(p, fixed, x)
+    _check_faces(p, walls)
+    return _any_fixed(p, walls) ? _evaluate_lift(p, walls, x) : fill!(similar(x[1], eltype(laplacian_eigenvalues(p))), 0)
 end
 
 function _cartesian_points(p, points)
@@ -250,6 +249,6 @@ function solve_poisson(p::AbstractSpectralPlan, f, walls::NamedTuple; shift = 0)
     end
     _divide_shifted!(a, λ, shift)
     u = synthesize(p, a)
-    isempty(_fixed_walls(p, walls)) || (u .+= wall_lift(p, walls))
+    _any_fixed(p, walls) && (u .+= wall_lift(p, walls))
     return u
 end

@@ -33,6 +33,7 @@ include("discretization.jl")
 include("walls.jl")
 include("assemble.jl")
 include("interface.jl")
+include("diffusion.jl")
 include("solve.jl")
 include("solution.jl")
 

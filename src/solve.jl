@@ -2,7 +2,8 @@
 
 const SpectralAlgorithm = Union{SpectralETD1,SpectralETDRK4,SpectralETDRK4K,SpectralBDF}
 
-default_algorithm(prob) = prob.domain isa WalledDomain ? SpectralETDRK4K() : SpectralETDRK4()
+# Krogstad's scheme keeps its order with moving wall data; Cox and Matthews' allows a larger explicit part of a diffusion term.
+default_algorithm(prob) = has_explicit_diffusion(prob.template.system.compiler) ? SpectralETDRK4() : SpectralETDRK4K()
 
 """
     SpectralIntegrator <: SciMLBase.DEIntegrator
@@ -34,8 +35,9 @@ Base.show(io::IO, ::MIME"text/plain", i::SpectralIntegrator) = show(io, i)
     init(prob::SpectralPDEProblem, alg = default_algorithm(prob); dt, saveat = nothing, save_everystep = isempty(saveat), warn_explicit = true)
 
 `saveat` is a spacing or a collection of times. As elsewhere in SciML, every step
-is saved when it is not given. `warn_explicit = false` silences the warning that `SpectralBDF` gives
-for explicit second-order terms.
+is saved when it is not given. `warn_explicit = false` silences the warnings about explicit
+second-order terms: from `SpectralBDF` always, from the others if the implicit part is too small
+for large steps.
 """
 function SciMLBase.init(prob::SpectralPDEProblem, alg::SpectralAlgorithm = default_algorithm(prob); dt = nothing,
         saveat = nothing, save_everystep = saveat === nothing || isempty(saveat), warn_explicit = true)
@@ -43,7 +45,7 @@ function SciMLBase.init(prob::SpectralPDEProblem, alg::SpectralAlgorithm = defau
     dt === nothing && fail("$(nameof(typeof(alg))) takes fixed steps: solve(prob, alg; dt = ...)")
     t0, tf = prob.tspan
     tf > t0 && dt > 0 || fail("need tspan[2] > tspan[1] and dt > 0")
-    warn_explicit && alg isa SpectralBDF && has_explicit_diffusion(prob.template.system.compiler) && warn_extrapolated(alg)
+    warn_explicit && warn_diffusion(prob, alg)
     requested = saveat === nothing ? Float64[] :
         saveat isa Number ? collect(Float64, t0:saveat:tf) : collect(Float64, saveat)
     # A `t0:saveat:tf` range can stop just short of `tf`.
@@ -89,11 +91,25 @@ function SciMLBase.step!(i::SpectralIntegrator)
     return i
 end
 
-# Derivatives of order two and up that are stepped explicitly limit the step.
-function has_explicit_diffusion(c::Compiler)
-    c.geometry === :surface && return true
-    order(m) = 2m[1] + sum(Base.tail(m))
-    return any(((p, _),) -> p.kind in (:divergence, :surface_laplacian) || p.kind === :multiplier && order(p.monomial) >= 2, c.primitives)
+# On a surface the metric makes part of every Laplacian explicit.
+steps_diffusion_explicitly(c::Compiler) = c.geometry === :surface || has_explicit_diffusion(c)
+
+# Least implicit fraction of a diffusion coefficient at which stiff modes do not grow, measured: 0.5 and 0.596.
+least_fraction(::SpectralAlgorithm) = 0.5
+least_fraction(::SpectralETDRK4K) = 0.6
+
+function warn_diffusion(prob, alg)
+    if alg isa SpectralBDF
+        steps_diffusion_explicitly(prob.template.system.compiler) && warn_extrapolated(alg)
+        return nothing
+    end
+    fraction = implicit_fraction(prob)
+    (fraction === nothing || fraction >= least_fraction(alg)) && return nothing
+    other = fraction >= least_fraction(SpectralETDRK4()) ? "Use `SpectralETDRK4()`, which needs 0.5" : "Use a small dt and check the result by halving it"
+    @warn "only the constant part of a diffusion coefficient is stepped implicitly, here $(round(fraction; digits = 3)) of its " *
+        "largest value. `$(nameof(typeof(alg)))` needs about $(least_fraction(alg)) to be stable at large steps. Below that the result can be " *
+        "wrong with the retcode `Success`. $other. `warn_explicit = false` silences this."
+    return nothing
 end
 
 # For stiff modes the implicit part is `L u(t + h)` and the explicit one `ε L Σ γ_j u(t - jh)`. The
@@ -101,11 +117,11 @@ end
 warn_extrapolated(alg) = @warn "this problem has second or higher derivative terms that are stepped explicitly, because " *
     "their coefficient varies in space or with the unknowns. `SpectralBDF($(alg.order))` is stable only while the varying part " *
     "is below about 1/$(2^alg.order - 1) of the constant part. Beyond that the result can be wrong with the retcode `Success`: " *
-    "check it by halving dt, or use `SpectralETDRK4K()`. `warn_explicit = false` silences this." maxlog = 1
+    "check it by halving dt, or use `SpectralETDRK4()`. `warn_explicit = false` silences this." maxlog = 1
 
 function warn_unstable(i)
-    has_explicit_diffusion(i.prob.template.system.compiler) || return nothing
-    other = i.alg isa SpectralBDF ? ", or `SpectralETDRK4K()`, which is stable with a larger explicit part" : ""
+    steps_diffusion_explicitly(i.prob.template.system.compiler) || return nothing
+    other = i.alg isa Union{SpectralBDF,SpectralETDRK4K} ? ", or `SpectralETDRK4()`, which is stable with a larger explicit part" : ""
     @warn "the solution is not finite at t = $(i.t). The likely cause is the step dt = $(i.dt): the part of a second or " *
         "higher derivative term that varies in space or with the unknowns is stepped explicitly, which limits dt. " *
         "Try a smaller dt$other."
@@ -125,8 +141,9 @@ SciMLBase.solve(prob::SpectralPDEProblem, alg::SpectralAlgorithm; kwargs...) = s
 """
     solve(prob::SpectralPDEProblem; kwargs...)
 
-Steady problems are solved directly; time-dependent ones with `SpectralETDRK4()`, or with
-`SpectralETDRK4K()` on domains with walls, where the former loses order when wall data move.
+Steady problems are solved directly; time-dependent ones with `SpectralETDRK4K()`, or
+with `SpectralETDRK4()` if a second-order term is stepped explicitly, as in `div(k * ∇(u))` with a
+varying `k`: it is stable with a larger explicit part.
 """
 SciMLBase.solve(prob::SpectralPDEProblem; kwargs...) =
     prob.tspan === nothing ? solve_steady(prob; kwargs...) : solve(prob, default_algorithm(prob); kwargs...)

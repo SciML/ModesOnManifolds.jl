@@ -83,12 +83,17 @@ annulus and in the ball both had the same spectral error, within a factor of 6 d
 
 Orders in time, measured with moving data on every wall:
 
-| terms besides `κ * Δ(u)` | `SpectralETDRK4K`, the default | `SpectralBDF(4)` |
+| terms besides `κ * Δ(u)` | the default | `SpectralBDF(4)` |
 |---|---|---|
 | none | 4 | 4 |
 | reaction and source | 3.8 to 4.1 | 3.8 to 4.1 |
 | first derivatives, `u * ∂u` | 2.5 to 4.1 | 3.9 to 4.1 |
-| `div(k * ∇(u))`, `Δ(u^2)` | 1.4 to 2.8 | 3.9 to 4.0 if stable, see below |
+| `div(k * ∇(u))`, `Δ(u^2)` | 2.0 to 3.2 | 3.9 to 4.0 if stable, see below |
+
+The default is `SpectralETDRK4K`, except in the last row, where it is `SpectralETDRK4`. That row was
+measured on the annulus and the ball with fixed, flux and Robin data and steps from 0.02 to 0.005. With
+flux and Robin data the error then stayed between 1e-8 and 8e-8 down to steps near 0.001 before it fell
+again. `SpectralETDRK4K` has order 1.4 to 2.8 there.
 
 For first derivatives together with moving wall data use `SpectralBDF(4)`, for uncoupled fields. It
 takes one evaluation per step, but advection limits its step more: rotation of a ball was stable
@@ -97,7 +102,7 @@ up to `dt * rate` of 0.6, against 3.2 with `SpectralETDRK4K`.
 `SpectralBDF(4)` does not suit a large explicit part of `k`: in the limit of stiff modes it is
 stable only while that part is below 1/15 of the constant part. At 1/16 it kept order 4. At 1/4 the
 error grew to 1e9 at steps of 0.00125, and since the values stayed finite `sol.retcode` was
-`Success`. Use `SpectralETDRK4K` there. `SpectralBDF` warns once when it starts on a problem with such
+`Success`. Use the default there. `SpectralBDF` warns once when it starts on a problem with such
 terms; check the result by halving `dt`, or silence it with `solve(...; warn_explicit = false)`.
 
 ## Solving and reading results
@@ -107,9 +112,11 @@ The interface is SciML's, as with MethodOfLines:
 - `discretize` returns a `SpectralPDEProblem <: SciMLBase.AbstractPDEProblem`;
   `remake(prob; u0, tspan, p)` works on it (see below). `symbolic_discretize` returns `(system, tspan)`, where
   printing `system` shows which terms are exact and which pointwise.
-- `solve(prob, SpectralETDRK4(); dt, saveat, save_everystep)` (or `SpectralETD1()`, or `SpectralETDRK4K()` with Krogstad stages; fixed steps,
-  if left out `SpectralETDRK4`, or `SpectralETDRK4K` with walls). Without `saveat` every step is saved. `init`, `step!` and
-  `solve!` give the integrator.
+- `solve(prob; dt, saveat, save_everystep)` takes fixed steps with `SpectralETDRK4K`, Krogstad's
+  scheme, or with `SpectralETDRK4`, that of Cox and Matthews, if a second-order term is stepped
+  explicitly (see Limits). Name one as the second argument to choose: also `SpectralETD1()` or
+  `SpectralBDF()`. `SpectralETDRK4()` is better for stiff dispersive problems at large steps. Without
+  `saveat` every step is saved. `init`, `step!` and `solve!` give the integrator.
 - Other ODE algorithms also work, `solve(prob, Tsit5())` with OrdinaryDiffEq loaded: they get a
   `SplitODEProblem` with a diagonal linear operator, or a plain `ODEProblem` when fields are
   coupled (second order in time included).
@@ -149,7 +156,7 @@ using ModelingToolkit: t_nounits as t, D_nounits as Dt
 @named ac = PDESystem([Dt(U) ~ 0.01 * Δ(U) + U - U^3], [u(0, x, y) ~ 0.3 * sin(2x) * cos(3y)],
     [(x, y) ∈ Ω, t ∈ Interval(0.0, 1.0)], [t, x, y], [U])
 prob = discretize(ac, SpectralDiscretization(Ω, t; n = 128))   # not part of the solve timing
-sol = solve(prob, SpectralETDRK4(); dt = 0.05, save_everystep = false)
+sol = solve(prob; dt = 0.05, save_everystep = false)
 last_state = sol[U][length(sol.t), :, :]                       # sol.t == [0.0, 1.0]
 ```
 
@@ -192,12 +199,18 @@ space is dropped with a warning. On surfaces only `a*Δ(u) ~ f`.
 - On closed domains any condition other than `u(t0, x...) ~ ...` (and `Dt(u(t0, x...)) ~ ...`) is
   rejected.
 - The part of a diffusion coefficient that varies in space or with `u` is explicit, so `dt` is
-  limited by its stiffness. In tests with `div((1 + ε*u^2) * ∇(u))` on an annulus, steps of 0.001 to
-  0.004 were stable while that part was at most 0.3 of the constant part; at 0.6 they blew up, and
-  1e-4 was accurate. If the solution becomes infinite or `NaN`, `sol.retcode` is `Unstable` and a
-  warning names this cause. A blow-up that is still finite at the end is not detected.
+  limited by its stiffness unless the constant part is large enough. Measured on a torus and an annulus,
+  large steps are stable if the constant part is at least 0.5 of the largest value of the whole
+  coefficient with `SpectralETDRK4` (stable at 0.51, not at 0.49), and at least 0.596 with
+  `SpectralETDRK4K` (stable at 0.60, not at 0.59). For `k = 1 + a * sin(x)` that is `a <= 1` and
+  `a <= 0.67`. So `solve(prob; dt)` takes `SpectralETDRK4` for such terms.
+- Where the coefficient depends on position and parameters only, `solve` evaluates it on the grid and
+  warns if the constant part is too small, with the ratio; `warn_explicit = false` silences this. There
+  is no such check if it depends on `u` or on time, in second-order equations in time, or between fields.
+- If the solution becomes infinite or `NaN`, `sol.retcode` is `Unstable` and a warning names this cause.
+  A blow-up that is still finite at the end is not detected: the retcode is `Success`. Halve `dt` and compare.
 - With walls, variable or nonlinear diffusion terms (`div(k * ∇(u))`, `k * Δ(u)`, `Δ(u^2)`) are of
-  order 1.4 to 2.8 in time with `SpectralETDRK4K` (measured), not 4.
+  order 2.0 to 3.2 in time (measured), not 4.
 - `∇` on a sphere, all derivatives on surfaces, and gradients and weak terms with walls allocate inside the core package on every
   stage; torus problems and sphere `Δ`/`∂φ` problems do not.
 - Second order in time on a surface uses the split steps of `surface_problem`, stable only for
