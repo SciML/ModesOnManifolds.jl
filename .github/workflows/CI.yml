@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    name: ${{ matrix.package.name }} - Julia ${{ matrix.version }}
+    name: ${{ matrix.package.name }} ${{ matrix.package.files }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -16,8 +16,15 @@ jobs:
       matrix:
         version: ['1.12']
         package:
-          - {name: ModesOnManifolds, project: '.'}
-          - {name: ModesOnManifoldsCore, project: 'lib/ModesOnManifoldsCore'}
+          - {name: ModesOnManifolds, project: '.', files: ''}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_annulus.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_ball.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_cad.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_conformal.jl,test_meshmap.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_cylinder.jl,test_solidtorus.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_hypersphere.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_walls.jl'}
+          - {name: Core, project: 'lib/ModesOnManifoldsCore', files: 'test_etdrk4.jl,test_fft_backend.jl,test_krogstad.jl,test_pins.jl,test_sphere.jl,test_torus.jl,test_vector.jl'}
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
@@ -33,3 +40,4 @@ jobs:
         env:
           JULIA_NUM_THREADS: 4
           OPENBLAS_NUM_THREADS: 1
+          MOM_TEST_FILES: ${{ matrix.package.files }}
